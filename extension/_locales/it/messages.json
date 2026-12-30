@@ -1,0 +1,128 @@
+{
+  "extName": {
+    "message": "Modulo di integrazione WDM"
+  },
+  "extDesc": {
+    "message": "Integrazione di WDM - Web Download Manager: invia i download a WDM, aggiunge i suoi menu e un pannello sui lettori web."
+  },
+  "actionTitle": {
+    "message": "WDM - Web Download Manager (fai clic per attivare/disattivare l'integrazione)"
+  },
+  "actionDisabled": {
+    "message": "WDM - Web Download Manager [DISATTIVATO] (fai clic per attivare/disattivare l'integrazione)"
+  },
+  "badgeDown": {
+    "message": "WDM non è in esecuzione — i download restano nel browser"
+  },
+  "badgeOff": {
+    "message": "L'intercettazione di WDM è in pausa"
+  },
+  "badgeNoHost": {
+    "message": "WDM non è abilitato per questo browser — selezionalo in Options → General"
+  },
+  "menuLink": {
+    "message": "Scarica con WDM"
+  },
+  "menuMedia": {
+    "message": "Scarica con WDM"
+  },
+  "menuVideo": {
+    "message": "Scarica questo video con WDM"
+  },
+  "menuUnhide": {
+    "message": "Mostra il pulsante video di WDM su questo sito"
+  },
+  "menuAll": {
+    "message": "Scarica tutti i link con WDM"
+  },
+  "menuSel": {
+    "message": "Scarica i link selezionati con WDM"
+  },
+  "menuTransfer": {
+    "message": "Trasferisci il download a WDM"
+  },
+  "actMedia": {
+    "message": "Contenuti multimediali in questa pagina..."
+  },
+  "videoPill": {
+    "message": "Scarica questo video"
+  },
+  "videoPillProtected": {
+    "message": "Contenuto protetto"
+  },
+  "videoPillErr": {
+    "message": "WDM non raggiungibile"
+  },
+  "audioPill": {
+    "message": "Scarica questo audio"
+  },
+  "selPanel": {
+    "message": "Scarica i file selezionati con WDM"
+  },
+  "popAll": {
+    "message": "Scarica tutti i link"
+  },
+  "popOpen": {
+    "message": "Apri WDM"
+  },
+  "popCapture": {
+    "message": "Intercetta i download del browser"
+  },
+  "popNoMedia": {
+    "message": "Nessun video trovato in questa pagina"
+  },
+  "popShowPill": {
+    "message": "Mostra il pulsante video su questo sito"
+  },
+  "popDownload": {
+    "message": "Scarica"
+  },
+  "popOn": {
+    "message": "connesso"
+  },
+  "popOff": {
+    "message": "non in esecuzione"
+  },
+  "popNoHost": {
+    "message": "non abilitato in questo browser"
+  },
+  "popHostExit": {
+    "message": "impossibile avviare l'host"
+  },
+  "popProtected": {
+    "message": "Questo flusso è protetto (DRM) — WDM non può scaricarlo."
+  },
+  "popDlFail": {
+    "message": "WDM non ha accettato il download"
+  },
+  "cannotContact": {
+    "message": "Impossibile contattare WDM. Verifica che Web Download Manager sia installato e in esecuzione, quindi riprova."
+  },
+  "cannotFindLinks": {
+    "message": "WDM non ha trovato alcun link."
+  },
+  "welInstalled": {
+    "message": "L'estensione WDM è installata. I download avviati in questo browser passano a WDM, e sui lettori web compare un pannello «Scarica questo video» quando WDM trova qualcosa da scaricare."
+  },
+  "welUpdated": {
+    "message": "L'estensione WDM è stata aggiornata. Le schede aperte continuano a funzionare senza ricaricarle."
+  },
+  "welMissing": {
+    "message": "L'estensione non riesce a contattare WDM. Installa WDM, seleziona questo browser in Options → General di WDM («Capture downloads from the following browsers») e riavvia il browser."
+  },
+  "welTipToolbar": {
+    "message": "Fai clic sul pulsante WDM nella barra degli strumenti per disattivare o attivare WDM nella scheda corrente; clic destro per altre opzioni."
+  },
+  "welTipKeys": {
+    "message": "Tieni premuto Alt mentre fai clic su un link per lasciare il download al browser, oppure Ins per farlo prendere a WDM (Options → General → Keys)."
+  },
+  "welTipMenus": {
+    "message": "Fai clic destro su un link, una selezione o una pagina per le voci «Scarica con WDM»."
+  },
+  "welIncognito": {
+    "message": "Per usare WDM nelle finestre private, consenti questa estensione nelle finestre private (in incognito / InPrivate) nella pagina delle estensioni del browser."
+  },
+  "welClose": {
+    "message": "Chiudi"
+  }
+}

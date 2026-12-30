@@ -1,0 +1,128 @@
+{
+  "extName": {
+    "message": "Модуль интеграции WDM"
+  },
+  "extDesc": {
+    "message": "Интеграция WDM - Web Download Manager с браузером: передаёт загрузки в WDM, добавляет пункты меню и панель над веб-плеерами."
+  },
+  "actionTitle": {
+    "message": "WDM - Web Download Manager (нажмите, чтобы включить/выключить интеграцию)"
+  },
+  "actionDisabled": {
+    "message": "WDM - Web Download Manager [ОТКЛЮЧЕНО] (нажмите, чтобы включить/выключить интеграцию)"
+  },
+  "badgeDown": {
+    "message": "WDM не запущен — загрузки остаются в браузере"
+  },
+  "badgeOff": {
+    "message": "Перехват загрузок WDM приостановлен"
+  },
+  "badgeNoHost": {
+    "message": "WDM не включён для этого браузера — отметьте его в Options → General"
+  },
+  "menuLink": {
+    "message": "Загрузить с помощью WDM"
+  },
+  "menuMedia": {
+    "message": "Загрузить с помощью WDM"
+  },
+  "menuVideo": {
+    "message": "Загрузить это видео с помощью WDM"
+  },
+  "menuUnhide": {
+    "message": "Показывать кнопку видео WDM на этом сайте"
+  },
+  "menuAll": {
+    "message": "Загрузить все ссылки с помощью WDM"
+  },
+  "menuSel": {
+    "message": "Загрузить выделенные ссылки с помощью WDM"
+  },
+  "menuTransfer": {
+    "message": "Передать загрузку в WDM"
+  },
+  "actMedia": {
+    "message": "Медиафайлы на этой странице..."
+  },
+  "videoPill": {
+    "message": "Загрузить это видео"
+  },
+  "videoPillProtected": {
+    "message": "Защищённое содержимое"
+  },
+  "videoPillErr": {
+    "message": "WDM недоступен"
+  },
+  "audioPill": {
+    "message": "Загрузить это аудио"
+  },
+  "selPanel": {
+    "message": "Загрузить выделенные файлы с помощью WDM"
+  },
+  "popAll": {
+    "message": "Загрузить все ссылки"
+  },
+  "popOpen": {
+    "message": "Открыть WDM"
+  },
+  "popCapture": {
+    "message": "Перехватывать загрузки браузера"
+  },
+  "popNoMedia": {
+    "message": "На этой странице не найдено видео"
+  },
+  "popShowPill": {
+    "message": "Показывать кнопку видео на этом сайте"
+  },
+  "popDownload": {
+    "message": "Загрузить"
+  },
+  "popOn": {
+    "message": "подключено"
+  },
+  "popOff": {
+    "message": "не запущен"
+  },
+  "popNoHost": {
+    "message": "не включён в этом браузере"
+  },
+  "popHostExit": {
+    "message": "не удалось запустить хост"
+  },
+  "popProtected": {
+    "message": "Этот поток защищён (DRM) — WDM не может его загрузить."
+  },
+  "popDlFail": {
+    "message": "WDM не принял загрузку"
+  },
+  "cannotContact": {
+    "message": "Не удалось связаться с WDM. Убедитесь, что Web Download Manager установлен и запущен, и повторите попытку."
+  },
+  "cannotFindLinks": {
+    "message": "WDM не нашёл ни одной ссылки."
+  },
+  "welInstalled": {
+    "message": "Расширение WDM установлено. Загрузки, начатые в этом браузере, передаются в WDM, а над веб-плеерами появляется панель «Загрузить это видео», когда WDM находит что-то для загрузки."
+  },
+  "welUpdated": {
+    "message": "Расширение WDM обновлено. Открытые вкладки продолжают работать без перезагрузки."
+  },
+  "welMissing": {
+    "message": "Расширению не удаётся связаться с WDM. Установите WDM, отметьте этот браузер в Options → General в WDM («Capture downloads from the following browsers») и перезапустите браузер."
+  },
+  "welTipToolbar": {
+    "message": "Нажмите кнопку WDM на панели инструментов, чтобы выключить или включить WDM для текущей вкладки; щёлкните правой кнопкой, чтобы увидеть другие команды."
+  },
+  "welTipKeys": {
+    "message": "Удерживайте Alt при щелчке по ссылке, чтобы оставить загрузку браузеру, или Ins, чтобы WDM перехватил её (Options → General → Keys)."
+  },
+  "welTipMenus": {
+    "message": "Щёлкните правой кнопкой по ссылке, выделенному фрагменту или странице, чтобы увидеть пункты «Загрузить с помощью WDM»."
+  },
+  "welIncognito": {
+    "message": "Чтобы использовать WDM в приватных окнах, разрешите это расширение в приватных окнах (инкогнито / InPrivate) на странице расширений браузера."
+  },
+  "welClose": {
+    "message": "Закрыть"
+  }
+}

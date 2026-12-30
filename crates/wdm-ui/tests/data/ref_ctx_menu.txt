@@ -1,0 +1,25 @@
+item Open | CtxOpen
+item Open with... | CtxOpenWith
+item Open folder | CtxOpenFolder
+sep
+item Move/Rename (Ctrl-M) | CtxMoveRename
+sep
+item Redownload | CtxReDl
+sep
+item Resume Download | CtxDownload
+item Stop Download | CtxStop
+sep
+item Refresh download address | RefreshAddr
+sep
+item Remove | CtxRemove
+sep
+dynamic-submenu "Move to queue" if a selected item is queued else "Add to queue"
+  dynamic QueueAssign(q.id) per queue the selection can move to
+  item Create new queue | CtxQueueCreate
+item Delete from queue | CtxDelFromQueue
+sep
+submenu On Double click
+  item Open | DblOpen
+  item Properties | DblProps
+sep
+item Properties | CtxProps

@@ -1,0 +1,128 @@
+{
+  "extName": {
+    "message": "ماژول یکپارچه‌سازی WDM"
+  },
+  "extDesc": {
+    "message": "یکپارچه‌سازی WDM - Web Download Manager با مرورگر: دانلودها را به WDM می‌فرستد و منو و پنل دانلود روی پخش‌کننده‌ها می‌افزاید."
+  },
+  "actionTitle": {
+    "message": "WDM - Web Download Manager (برای روشن یا خاموش کردن یکپارچه‌سازی کلیک کنید)"
+  },
+  "actionDisabled": {
+    "message": "WDM - Web Download Manager [غیرفعال] (برای روشن یا خاموش کردن یکپارچه‌سازی کلیک کنید)"
+  },
+  "badgeDown": {
+    "message": "WDM در حال اجرا نیست — دانلودها در مرورگر می‌مانند"
+  },
+  "badgeOff": {
+    "message": "دریافت دانلودها توسط WDM موقتاً متوقف است"
+  },
+  "badgeNoHost": {
+    "message": "WDM برای این مرورگر فعال نیست — آن را در Options → General علامت بزنید"
+  },
+  "menuLink": {
+    "message": "دانلود با WDM"
+  },
+  "menuMedia": {
+    "message": "دانلود با WDM"
+  },
+  "menuVideo": {
+    "message": "دانلود این ویدیو با WDM"
+  },
+  "menuUnhide": {
+    "message": "نمایش دکمه ویدیوی WDM در این سایت"
+  },
+  "menuAll": {
+    "message": "دانلود همه پیوندها با WDM"
+  },
+  "menuSel": {
+    "message": "دانلود پیوندهای انتخاب‌شده با WDM"
+  },
+  "menuTransfer": {
+    "message": "انتقال دانلود به WDM"
+  },
+  "actMedia": {
+    "message": "رسانه‌های یافت‌شده در این صفحه..."
+  },
+  "videoPill": {
+    "message": "دانلود این ویدیو"
+  },
+  "videoPillProtected": {
+    "message": "محتوای محافظت‌شده"
+  },
+  "videoPillErr": {
+    "message": "WDM در دسترس نیست"
+  },
+  "audioPill": {
+    "message": "دانلود این صدا"
+  },
+  "selPanel": {
+    "message": "دانلود فایل(های) انتخاب‌شده با WDM"
+  },
+  "popAll": {
+    "message": "دانلود همه پیوندها"
+  },
+  "popOpen": {
+    "message": "باز کردن WDM"
+  },
+  "popCapture": {
+    "message": "دریافت دانلودهای مرورگر"
+  },
+  "popNoMedia": {
+    "message": "هیچ ویدیویی در این صفحه یافت نشد"
+  },
+  "popShowPill": {
+    "message": "نمایش دکمه ویدیو در این سایت"
+  },
+  "popDownload": {
+    "message": "دانلود"
+  },
+  "popOn": {
+    "message": "متصل"
+  },
+  "popOff": {
+    "message": "در حال اجرا نیست"
+  },
+  "popNoHost": {
+    "message": "در این مرورگر فعال نیست"
+  },
+  "popHostExit": {
+    "message": "میزبان اجرا نشد"
+  },
+  "popProtected": {
+    "message": "این جریان محافظت‌شده است (DRM) — WDM نمی‌تواند آن را دانلود کند."
+  },
+  "popDlFail": {
+    "message": "WDM دانلود را نپذیرفت"
+  },
+  "cannotContact": {
+    "message": "دسترسی به WDM ممکن نشد. مطمئن شوید Web Download Manager نصب شده و در حال اجراست، سپس دوباره تلاش کنید."
+  },
+  "cannotFindLinks": {
+    "message": "WDM هیچ پیوندی پیدا نکرد."
+  },
+  "welInstalled": {
+    "message": "افزونه مرورگر WDM نصب شد. دانلودهایی که در این مرورگر شروع می‌کنید به WDM می‌روند، و وقتی WDM چیزی برای دانلود پیدا کند، پنل «دانلود این ویدیو» روی پخش‌کننده‌های وب ظاهر می‌شود."
+  },
+  "welUpdated": {
+    "message": "افزونه مرورگر WDM به‌روزرسانی شد. زبانه‌های باز بدون بارگذاری دوباره به کار خود ادامه می‌دهند."
+  },
+  "welMissing": {
+    "message": "افزونه نمی‌تواند به WDM دسترسی پیدا کند. WDM را نصب کنید، سپس این مرورگر را در Options → General در WDM علامت بزنید («Capture downloads from the following browsers») و مرورگر را دوباره راه‌اندازی کنید."
+  },
+  "welTipToolbar": {
+    "message": "برای خاموش یا روشن کردن WDM در زبانه فعلی، روی دکمه WDM در نوار ابزار کلیک کنید؛ برای گزینه‌های بیشتر راست‌کلیک کنید."
+  },
+  "welTipKeys": {
+    "message": "هنگام کلیک روی پیوند، Alt را نگه دارید تا دانلود به مرورگر سپرده شود، یا Ins را نگه دارید تا WDM آن را بگیرد (Options → General → Keys)."
+  },
+  "welTipMenus": {
+    "message": "برای گزینه‌های «دانلود با WDM» روی یک پیوند، متن انتخاب‌شده یا صفحه راست‌کلیک کنید."
+  },
+  "welIncognito": {
+    "message": "برای استفاده از WDM در پنجره‌های خصوصی، در صفحه افزونه‌های مرورگر اجازه اجرای این افزونه را در پنجره‌های خصوصی (ناشناس / InPrivate) بدهید."
+  },
+  "welClose": {
+    "message": "بستن"
+  }
+}

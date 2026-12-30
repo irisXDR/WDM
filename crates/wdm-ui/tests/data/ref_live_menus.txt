@@ -1,0 +1,123 @@
+# Third-party context-menu baseline captured on 2026-11-20.
+# label|enabled|checked, '>' = submenu.
+[list_unfinished_one]
+Open|0|0
+Open with...|0|0
+Open folder|0|0
+-
+Move/Rename (Ctrl-M)|1|0
+-
+Redownload|0|0
+-
+Resume Download|1|0
+Stop Download|0|0
+-
+Refresh download address|1|0
+-
+Remove|1|0
+-
+Move to queue>
+  Synchronization queue|1|0
+  Create new queue|1|0
+Delete from queue|1|0
+-
+On Double click>
+  Open|1|0
+  Properties|1|1
+-
+Properties|1|0
+[list_finished_one]
+Open|1|0
+Open with...|1|0
+Open folder|1|0
+-
+Move/Rename (Ctrl-M)|1|0
+-
+Redownload|1|0
+-
+Resume Download|0|0
+Stop Download|0|0
+-
+Refresh download address|0|0
+-
+Remove|1|0
+-
+Add to queue>
+  Synchronization queue|1|0
+  Create new queue|1|0
+Delete from queue|0|0
+-
+On Double click>
+  Open|1|0
+  Properties|1|1
+-
+Properties|1|0
+[list_empty_area]
+Open|0|0
+Open with...|0|0
+Open folder|0|0
+-
+Move/Rename (Ctrl-M)|1|0
+-
+Redownload|0|0
+-
+Resume Download|0|0
+Stop Download|0|0
+-
+Refresh download address|0|0
+-
+Remove|0|0
+-
+Add to queue|1|0
+Delete from queue|0|0
+-
+On Double click>
+  Open|1|0
+  Properties|1|1
+-
+Properties|0|0
+[tree_all]
+Browse|0|0
+Properties|0|0
+-
+Add category|1|0
+Delete|0|0
+[tree_child_compressed]
+Browse|1|0
+Properties|1|0
+-
+Add category|1|0
+Delete|1|0
+[tree_queues]
+Start now|0|0
+Stop|0|0
+-
+Edit queue|0|0
+Schedule|0|0
+-
+Delete|0|0
+-
+Create new queue|1|0
+[tree_child_main]
+Start now|1|0
+Stop|0|0
+-
+Edit queue|1|0
+Schedule|1|0
+-
+Delete|0|0
+-
+Create new queue|1|0
+[header]
+Columns...|1|0
+[toolbar]
+Customize...|1|0
+-
+Small Buttons|1|0
+Large Buttons|1|1
+[tb_start_queue]
+Start Main download queue|1|0
+Start Synchronization queue|1|0
+[tb_stop_queue]
+Stop Main download queue|0|0
+Stop Synchronization queue|0|0

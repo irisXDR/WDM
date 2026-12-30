@@ -1,0 +1,453 @@
+#  WDM - Web Download Manager, an open sourced
+#  multi platform Download Manager written in RUST
+#
+#  Copyright (C) 2026-present irisXDR <https://github.com/irisXDR>
+#
+#  This file is part of WDM.
+#
+#  WDM is free software: you can redistribute it and/or modify
+#  it under the terms of the GNU Affero General Public License v3.0 as published
+#  by the Free Software Foundation, either version 3 of the License, or
+#  (at your option) any later version.
+#
+#  WDM is distributed in the hope that it will be useful,
+#  but WITHOUT ANY WARRANTY; without even the implied warranty of
+#  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+#  GNU Affero General Public License v3.0 for more details.
+#
+#  WDM is inspired from IDM
+#
+#  You should have received a copy of the GNU Affero General Public License v3.0
+#  along with WDM.  If not, see <http://www.gnu.org/licenses/>.
+
+name: Release
+
+# Manual releases only: bump version.md and the three Cargo.toml versions,
+# push, then dispatch this workflow. version.md is the single source the
+# release tag and every artifact name derive from; validate refuses to
+# build when the crate versions disagree with it.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+      - id: ver
+        run: |
+          set -e
+          V=$(tr -d '[:space:]' < version.md)
+          if ! echo "$V" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "version.md must hold exactly a semver x.y.z, got: '$V'" >&2
+            exit 1
+          fi
+          for toml in Cargo.toml crates/wdm-ui/Cargo.toml crates/wdm-mcp/Cargo.toml; do
+            CV=$(awk -F'"' '/^version/{print $2; exit}' "$toml")
+            if [ "$CV" != "$V" ]; then
+              echo "$toml declares $CV but version.md says $V -- bump them together" >&2
+              exit 1
+            fi
+          done
+          if git rev-parse "v$V" >/dev/null 2>&1; then
+            echo "tag v$V already exists -- bump version.md for a new release" >&2
+            exit 1
+          fi
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+      - name: Require release checksum signing key
+        env:
+          WDM_RELEASE_SIGNING_CONFIGURED: ${{ secrets.WDM_RELEASE_SIGNING_KEY != '' }}
+        run: |
+          if [ "$WDM_RELEASE_SIGNING_CONFIGURED" != true ]; then
+            echo '::error::Configure the WDM_RELEASE_SIGNING_KEY Actions secret before releasing WDM.'
+            exit 1
+          fi
+
+  windows:
+    needs: validate
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - name: Resolve version
+        run: echo "VERSION=${{ needs.validate.outputs.version }}" >> $env:GITHUB_ENV
+      # Tests gate the release: a red suite must not ship binaries.
+      - name: Test
+        run: cargo test --workspace --locked
+      - name: Build
+        env:
+          WDM_UPDATE_PUBLIC_KEY: ${{ vars.WDM_UPDATE_PUBLIC_KEY }}
+        run: cargo build --release --locked -p wdm-ui -p wdm-mcp
+      - name: Verify exe version resources
+        shell: pwsh
+        run: |
+          $info = (Get-Item target/release/wdm.exe).VersionInfo
+          if ($info.ProductVersion -notlike "${{ needs.validate.outputs.version }}*") {
+            throw "wdm.exe ProductVersion '$($info.ProductVersion)' does not match the release version"
+          }
+          if (-not $info.FileDescription) { throw "wdm.exe carries no version resources" }
+      - name: Verify extension packaging
+        run: python tools/test_pack_crx.py
+      - name: Build Chrome Web Store upload archive
+        run: python tools/pack_crx.py --chrome-upload dist/wdm-extension-${{ env.VERSION }}-chrome.zip
+      - name: Build Firefox Add-ons upload archive
+        run: python tools/pack_crx.py --firefox-upload dist/wdm-extension-${{ env.VERSION }}-firefox.zip
+      - name: Sign browser extension
+        shell: pwsh
+        env:
+          WDM_EXT_KEY_CONTENT: ${{ secrets.WDM_EXT_KEY }}
+        run: |
+          if (!$env:WDM_EXT_KEY_CONTENT) { throw "Missing WDM_EXT_KEY release secret" }
+          $env:WDM_EXT_KEY = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString() + '.pem')
+          try {
+            [IO.File]::WriteAllText($env:WDM_EXT_KEY, $env:WDM_EXT_KEY_CONTENT)
+            python tools/pack_crx.py
+            if ($LASTEXITCODE -ne 0) { throw "Extension signing failed" }
+          } finally {
+            Remove-Item -LiteralPath $env:WDM_EXT_KEY -ErrorAction SilentlyContinue
+          }
+      - name: Portable zip
+        shell: pwsh
+        run: |
+          Compress-Archive target/release/wdm.exe, target/release/wdm-mcp.exe, LICENSE, extension, dist/wdm_ext.crx, driver/windivert/bin/WinDivert.dll, driver/windivert/bin/WinDivert64.sys, driver/windivert/bin/WinDivert-LICENSE.txt dist/wdm-${{ env.VERSION }}-windows-x86_64-portable.zip
+      - name: MSI installer
+        shell: pwsh
+        run: |
+          dotnet tool install --global wix --version 5.0.2
+          wix extension add -g WixToolset.UI.wixext/5.0.2
+          wix build packaging/windows/wdm.wxs -arch x64 -ext WixToolset.UI.wixext -d WDM_VERSION=${{ env.VERSION }} -o dist/wdm-${{ env.VERSION }}-windows-x86_64.msi
+      - name: Test-install the MSI
+        shell: pwsh
+        run: |
+          # A build that produces a broken installer (missing UI binding,
+          # unreadable license payload) still uploads green without this.
+          $msi = (Get-Item -LiteralPath "dist/wdm-${{ env.VERSION }}-windows-x86_64.msi" -ErrorAction Stop).FullName
+          $installLog = Join-Path $env:RUNNER_TEMP 'wdm-msi-install.log'
+          $uninstallLog = Join-Path $env:RUNNER_TEMP 'wdm-msi-uninstall.log'
+          $proc = Start-Process msiexec.exe -ArgumentList "/i `"$msi`" /qn /norestart /l*v `"$installLog`"" -Wait -PassThru
+          if ($proc.ExitCode -ne 0) {
+            if (Test-Path -LiteralPath $installLog) { Get-Content -LiteralPath $installLog -Tail 120 }
+            throw "msiexec install failed: $($proc.ExitCode)"
+          }
+          $exe = "$env:ProgramFiles\WDM\wdm.exe"
+          if (!(Test-Path $exe)) { throw "installed exe missing at $exe" }
+          if ((Get-Item $exe).VersionInfo.ProductVersion -notlike "${{ needs.validate.outputs.version }}*") { throw "installed exe carries wrong version resources" }
+          $un = Start-Process msiexec.exe -ArgumentList "/x `"$msi`" /qn /norestart /l*v `"$uninstallLog`"" -Wait -PassThru
+          if ($un.ExitCode -ne 0) {
+            if (Test-Path -LiteralPath $uninstallLog) { Get-Content -LiteralPath $uninstallLog -Tail 120 }
+            throw "msiexec uninstall failed: $($un.ExitCode)"
+          }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: windows
+          path: dist/*
+
+  linux:
+    needs: validate
+    strategy:
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            arch: x86_64
+            target: x86_64-unknown-linux-gnu
+            appimage_sha256: ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0
+          - os: ubuntu-24.04-arm
+            arch: aarch64
+            target: aarch64-unknown-linux-gnu
+            appimage_sha256: f0837e7448a0c1e4e650a93bb3e85802546e60654ef287576f46c71c126a9158
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - name: Resolve version
+        run: echo "VERSION=${{ needs.validate.outputs.version }}" >> "$GITHUB_ENV"
+      - name: System deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxcb1-dev libxcb-render0-dev libxcb-shape0-dev \
+            libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev libegl1-mesa-dev \
+            libgl1-mesa-dev libwayland-dev libssl-dev pkg-config rpm
+      - name: Build
+        run: cargo build --release -p wdm-ui --locked --target ${{ matrix.target }}
+      - name: Stage linux tree
+        run: |
+          set -e
+          ST=dist/wdm-${{ env.VERSION }}-linux-${{ matrix.arch }}
+          mkdir -p $ST/bin $ST/share/applications $ST/share/metainfo \
+            $ST/share/icons/hicolor/256x256/apps $ST/share/doc/wdm
+          cp target/${{ matrix.target }}/release/wdm $ST/bin/
+          cp LICENSE "$ST/share/doc/wdm/LICENSE"
+          cp packaging/linux/io.github.irisxdr.WDM.desktop $ST/share/applications/
+          sed -E "s|<release version=\"[^\"]+\" date=\"[^\"]+\"/>|<release version=\"${{ env.VERSION }}\" date=\"$(date -u +%F)\"/>|" \
+            packaging/linux/io.github.irisxdr.WDM.metainfo.xml \
+            > $ST/share/metainfo/io.github.irisxdr.WDM.metainfo.xml
+          cp res/app.png $ST/share/icons/hicolor/256x256/apps/io.github.irisxdr.WDM.png
+          tar -C dist -czf $ST.tar.gz wdm-${{ env.VERSION }}-linux-${{ matrix.arch }}
+      - name: Debian package
+        run: |
+          set -e
+          ST=dist/wdm-${{ env.VERSION }}-linux-${{ matrix.arch }}
+          DEB=dist/deb-root
+          mkdir -p $DEB/usr/bin $DEB/usr/share/applications \
+            $DEB/usr/share/metainfo \
+            $DEB/usr/share/icons/hicolor/256x256/apps $DEB/DEBIAN \
+            $DEB/etc/xdg/autostart
+          cp $ST/bin/wdm $DEB/usr/bin/
+          cp packaging/linux/wdm.desktop "$DEB/etc/xdg/autostart/wdm.desktop"
+          cp $ST/share/applications/*.desktop $DEB/usr/share/applications/
+          cp $ST/share/metainfo/*.xml $DEB/usr/share/metainfo/
+          cp $ST/share/icons/hicolor/256x256/apps/*.png \
+            $DEB/usr/share/icons/hicolor/256x256/apps/
+          mkdir -p "$DEB/usr/share/doc/wdm"
+          {
+            printf '%s\n\n' 'WDM - Web Download Manager' 'Copyright (C) 2026 irisXDR' \
+              'Licensed under the GNU Affero General Public License, version 3 or (at your option) any later version.'
+            cat "$ST/share/doc/wdm/LICENSE"
+          } > "$DEB/usr/share/doc/wdm/copyright"
+          {
+            echo "Package: wdm"
+            echo "Version: ${{ env.VERSION }}"
+            echo "Architecture: $([ "${{ matrix.arch }}" = "x86_64" ] && echo amd64 || echo arm64)"
+            echo "Maintainer: irisXDR"
+            echo "Section: net"
+            echo "Priority: optional"
+            echo "Depends: libc6, libx11-6, libx11-xcb1, libxcb1, libxcursor1, libxi6, libxkbcommon0, libxkbcommon-x11-0, libegl1, libgl1, libwayland-client0, libwayland-cursor0, libwayland-egl1"
+            echo "Description: WDM - Web Download Manager"
+            echo " Segmented download manager with queues and scheduling."
+          } > $DEB/DEBIAN/control
+          dpkg-deb --root-owner-group --build $DEB \
+            dist/wdm-${{ env.VERSION }}-linux-${{ matrix.arch }}.deb
+      - name: RPM package
+        run: |
+          set -e
+          TOP=$(pwd)/dist/rpm
+          mkdir -p $TOP/{BUILD,RPMS,SOURCES,SPECS,SRPMS}
+          cp packaging/linux/wdm.desktop $TOP/SOURCES/wdm.desktop
+          tar -C dist -czf $TOP/SOURCES/wdm.tar.gz \
+            --transform "s|^wdm-${{ env.VERSION }}-linux-${{ matrix.arch }}|wdm-${{ env.VERSION }}|" \
+            wdm-${{ env.VERSION }}-linux-${{ matrix.arch }}
+          sed -e "s/@VERSION@/${{ env.VERSION }}/" \
+              -e "s/@ARCH@/${{ matrix.arch }}/" \
+              packaging/linux/wdm.spec > $TOP/SPECS/wdm.spec
+          rpmbuild -bb --define "_topdir $TOP" $TOP/SPECS/wdm.spec
+          find $TOP/RPMS -name '*.rpm' -exec cp {} dist/ \;
+      - name: AppImage
+        run: |
+          set -e
+          ST=dist/wdm-${{ env.VERSION }}-linux-${{ matrix.arch }}
+          AD=dist/AppDir
+          mkdir -p $AD/usr/bin $AD/usr/share/applications \
+            $AD/usr/share/metainfo \
+            $AD/usr/share/icons/hicolor/256x256/apps
+          cp $ST/bin/wdm $AD/usr/bin/
+          cp "$ST/share/doc/wdm/LICENSE" "$AD/LICENSE"
+          cp $ST/share/applications/*.desktop $AD/usr/share/applications/
+          # appimagetool still looks for the legacy .appdata.xml name.
+          cp $ST/share/metainfo/io.github.irisxdr.WDM.metainfo.xml \
+            $AD/usr/share/metainfo/io.github.irisxdr.WDM.appdata.xml
+          cp $ST/share/icons/hicolor/256x256/apps/*.png \
+            $AD/usr/share/icons/hicolor/256x256/apps/
+          cp packaging/linux/io.github.irisxdr.WDM.desktop $AD/
+          cp res/app.png $AD/io.github.irisxdr.WDM.png
+          printf '#!/bin/sh\nexec "$(dirname "$0")/usr/bin/wdm" "$@"\n' > $AD/AppRun
+          chmod +x $AD/AppRun
+          APPIMAGETOOL="appimagetool-${{ matrix.arch }}.AppImage"
+          curl -fsSL -o "$APPIMAGETOOL" \
+            "https://github.com/AppImage/appimagetool/releases/download/1.9.1/$APPIMAGETOOL"
+          echo "${{ matrix.appimage_sha256 }}  $APPIMAGETOOL" | sha256sum -c -
+          chmod +x "$APPIMAGETOOL"
+          ARCH=${{ matrix.arch }} "./$APPIMAGETOOL" --appimage-extract-and-run "$AD" \
+            "dist/wdm-${{ env.VERSION }}-linux-${{ matrix.arch }}.AppImage"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: linux-${{ matrix.arch }}
+          path: |
+            dist/*.tar.gz
+            dist/*.deb
+            dist/*.rpm
+            dist/*.AppImage
+
+  macos:
+    needs: validate
+    strategy:
+      matrix:
+        include:
+          - os: macos-15
+            arch: arm64
+          - os: macos-15-intel
+            arch: x86_64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - name: Resolve version
+        run: echo "VERSION=${{ needs.validate.outputs.version }}" >> "$GITHUB_ENV"
+      - name: Build
+        run: cargo build --release --locked -p wdm-ui
+      - name: App bundle + DMG
+        run: |
+          set -e
+          test "$(uname -m)" = "${{ matrix.arch }}"
+          APP=dist/WDM.app
+          mkdir -p $APP/Contents/MacOS $APP/Contents/Resources
+          cp target/release/wdm $APP/Contents/MacOS/
+          cp LICENSE "$APP/Contents/Resources/LICENSE.txt"
+          # Stamp the bundle with the release version; the repo plist holds
+          # the 1.0.0 development placeholder.
+          sed -e "s/<string>1.0.0<\/string>/<string>${{ env.VERSION }}<\/string>/g" \
+            packaging/macos/Info.plist > $APP/Contents/Info.plist
+          # icon: build .icns from res/app.png via an iconset
+          IS=dist/AppIcon.iconset
+          mkdir -p $IS
+          for s in 16 32 128 256 512; do
+            sips -z $s $s res/app.png --out $IS/icon_${s}x${s}.png >/dev/null
+          done
+          cp $IS/icon_32x32.png $IS/icon_16x16@2x.png
+          sips -z 64 64 res/app.png --out $IS/icon_32x32@2x.png >/dev/null
+          sips -z 256 256 res/app.png --out $IS/icon_128x128@2x.png >/dev/null
+          sips -z 512 512 res/app.png --out $IS/icon_256x256@2x.png >/dev/null
+          sips -z 1024 1024 res/app.png --out $IS/icon_512x512@2x.png >/dev/null
+          iconutil -c icns $IS -o $APP/Contents/Resources/AppIcon.icns
+          # Stage the dmg contents: the app, an /Applications drop-link so
+          # users can drag-install, the window background and volume icon.
+          STAGE=dist/dmg-staging
+          rm -rf $STAGE
+          mkdir -p $STAGE/.background
+          mv $APP $STAGE/WDM.app
+          ln -s /Applications $STAGE/Applications
+          cp packaging/macos/dmg-background.png $STAGE/.background/background.png
+          # Build read-write, lay the window out with Finder, then compress.
+          RW=wdm-rw.dmg
+          hdiutil create -volname WDM -srcfolder $STAGE -ov -format UDRW -fs HFS+ $RW
+          hdiutil attach $RW
+          # Window 660x400 (matches the background image); the arrow in the
+          # image sits between the two icon positions set below.
+          osascript <<'OSA'
+            tell application "Finder"
+              tell disk "WDM"
+                open
+                set current view of container window to icon view
+                set toolbar visible of container window to false
+                set statusbar visible of container window to false
+                set bounds of container window to {400, 100, 1060, 500}
+                set theViewOptions to icon view options of container window
+                set arrangement of theViewOptions to not arranged
+                set icon size of theViewOptions to 100
+                set background picture of theViewOptions to file ".background:background.png"
+                set position of item "WDM.app" of container window to {160, 180}
+                set position of item "Applications" of container window to {500, 180}
+                close
+                open
+                update without registering applications
+                delay 2
+                close
+              end tell
+            end tell
+          OSA
+          # The volume icon must go in AFTER the layout script: Finder's
+          # `update` purges a pre-existing .VolumeIcon.icns from the volume
+          # root (verified empirically — copying it into staging or before
+          # the script never survives to the compressed image).
+          cp $STAGE/WDM.app/Contents/Resources/AppIcon.icns /Volumes/WDM/.VolumeIcon.icns
+          # Custom volume icon bit; SetFile is deprecated but still shipped.
+          if command -v SetFile >/dev/null; then SetFile -a C /Volumes/WDM; fi
+          sync
+          # Finder can hold the volume open briefly after the script ends.
+          hdiutil detach /Volumes/WDM || { sleep 2; hdiutil detach /Volumes/WDM; }
+          hdiutil convert $RW -format UDZO -o \
+            dist/wdm-${{ env.VERSION }}-macos-${{ matrix.arch }}.dmg
+          rm $RW
+          # Smoke check: the compressed image mounts cleanly.
+          hdiutil attach dist/wdm-${{ env.VERSION }}-macos-${{ matrix.arch }}.dmg \
+            -nobrowse -readonly -quiet
+          hdiutil detach /Volumes/WDM -quiet
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: macos-${{ matrix.arch }}
+          path: dist/*.dmg
+
+  freebsd:
+    needs: validate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: vmactions/freebsd-vm@811efaaac0668df8bfb8308c3ec997b5ab50037b # v1
+        with:
+          release: '14'
+          arch: x86_64
+          usesh: true
+          run: |
+            VER="${{ needs.validate.outputs.version }}"
+            pkg install -y rust llvm libxcb libxkbcommon wayland pkgconf mesa-libs
+            if [ -z "${LIBCLANG_PATH:-}" ]; then
+              libclang=$(find /usr/local -name 'libclang.so*' -print -quit 2>/dev/null || true)
+              if [ -n "$libclang" ]; then
+                LIBCLANG_PATH=$(dirname "$libclang")
+                export LIBCLANG_PATH
+              fi
+            fi
+            cargo build --release --locked -p wdm-ui
+            ST=dist/wdm-$VER-freebsd-x86_64
+            mkdir -p $ST/bin $ST/share/applications \
+              $ST/share/icons/hicolor/256x256/apps $ST/share/doc/wdm
+            cp target/release/wdm $ST/bin/
+            cp LICENSE "$ST/share/doc/wdm/LICENSE"
+            cp packaging/linux/io.github.irisxdr.WDM.desktop \
+              $ST/share/applications/wdm.desktop
+            cp res/app.png \
+              $ST/share/icons/hicolor/256x256/apps/io.github.irisxdr.WDM.png
+            tar -C dist -czf dist/wdm-$VER-freebsd-x86_64.tar.gz \
+              wdm-$VER-freebsd-x86_64
+            cp dist/*.tar.gz $GITHUB_WORKSPACE/ || true
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: freebsd
+          path: "*.tar.gz"
+
+  publish:
+    needs: [validate, windows, linux, macos, freebsd]
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          path: artifacts
+          merge-multiple: true
+      - name: Sign Windows update manifest
+        env:
+          WDM_UPDATE_PUBLIC_KEY: ${{ vars.WDM_UPDATE_PUBLIC_KEY }}
+          WDM_UPDATE_SIGNING_KEY: ${{ secrets.WDM_UPDATE_SIGNING_KEY }}
+        run: python3 packaging/windows/sign_update.py artifacts "${{ needs.validate.outputs.version }}"
+      # Every shipped artifact gets a published checksum; install.sh
+      # verifies downloads against it before installing.
+      - name: Generate and sign release checksums
+        env:
+          WDM_RELEASE_SIGNING_KEY: ${{ secrets.WDM_RELEASE_SIGNING_KEY }}
+        run: bash packaging/sign_checksums.sh artifacts
+      - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
+        with:
+          tag_name: v${{ needs.validate.outputs.version }}
+          name: WDM v${{ needs.validate.outputs.version }}
+          files: artifacts/**/*
+          generate_release_notes: true
+          # major-zero versions ship as pre-releases; 1.x+ as full releases
+          prerelease: ${{ startsWith(needs.validate.outputs.version, '0.') }}

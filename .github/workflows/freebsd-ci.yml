@@ -1,0 +1,98 @@
+#  WDM - Web Download Manager, an open sourced
+#  multi platform Download Manager written in RUST
+#
+#  Copyright (C) 2026-present irisXDR <https://github.com/irisXDR>
+#
+#  This file is part of WDM.
+#
+#  WDM is free software: you can redistribute it and/or modify
+#  it under the terms of the GNU Affero General Public License v3.0 as published
+#  by the Free Software Foundation, either version 3 of the License, or
+#  (at your option) any later version.
+#
+#  WDM is distributed in the hope that it will be useful,
+#  but WITHOUT ANY WARRANTY; without even the implied warranty of
+#  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+#  GNU Affero General Public License v3.0 for more details.
+#
+#  WDM is inspired from IDM
+#
+#  You should have received a copy of the GNU Affero General Public License v3.0
+#  along with WDM.  If not, see <http://www.gnu.org/licenses/>.
+
+name: FreeBSD CI
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - '.github/workflows/freebsd-ci.yml'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'build.rs'
+      - 'src/**'
+      - 'crates/**'
+      - 'res/**'
+      - 'tools/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: freebsd-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test-freebsd:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      # The qcow2 grows as cargo writes into the VM; the runner ships with
+      # ~20 GB of preinstalled SDKs/images we never use.
+      - name: Free runner disk space
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/share/boost /opt/hostedtoolcache
+          docker system prune -af --volumes || true
+          df -h /
+      - name: Build and test on FreeBSD
+        uses: vmactions/freebsd-vm@811efaaac0668df8bfb8308c3ec997b5ab50037b # v1
+        with:
+          release: '14'
+          arch: x86_64
+          copyback: 'false'
+          prepare: |
+            pkg install -y rust llvm libxcb libxkbcommon wayland pkgconf mesa-libs
+          run: |
+            set -eu
+            uname -a
+            rustc --version
+            # rquickjs generates its QuickJS bindings with bindgen on
+            # FreeBSD; point it at the llvm package's libclang wherever the
+            # port layout put it.
+            if [ -z "${LIBCLANG_PATH:-}" ]; then
+              libclang=$(find /usr/local -name 'libclang.so*' -print -quit 2>/dev/null || true)
+              if [ -n "$libclang" ]; then
+                LIBCLANG_PATH=$(dirname "$libclang")
+                export LIBCLANG_PATH
+              fi
+            fi
+            echo "LIBCLANG_PATH=${LIBCLANG_PATH:-<unset>}"
+            # Canary: unknown_size_206_streams_and_resumes_open_ended fails
+            # inside the full parallel suite on this VM. Run it standalone
+            # first with a net trace: passing alone but failing in the suite
+            # means VM contention; failing alone means a real FreeBSD bug,
+            # and the trace shows where the engine stalls.
+            rm -f /tmp/wdm-nettrace.txt
+            if WDM_NET_TRACE=/tmp/wdm-nettrace.txt cargo test -p wdm --lib --locked                 engine::tests::unknown_size_206_streams_and_resumes_open_ended                 -- --exact --nocapture; then
+              echo "CANARY-PASS: standalone run green"
+            else
+              echo "CANARY-FAIL: standalone run red"
+            fi
+            echo "--- canary net trace ---"
+            cat /tmp/wdm-nettrace.txt 2>/dev/null || echo "(no trace)"
+            echo "--- full suite ---"
+            cargo test --workspace --locked

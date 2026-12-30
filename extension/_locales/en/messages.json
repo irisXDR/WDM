@@ -1,0 +1,214 @@
+{
+  "extName": {
+    "message": "WDM Integration Module",
+    "description": "Extension name"
+  },
+  "extDesc": {
+    "message": "WDM - Web Download Manager browser integration: sends downloads to WDM, adds its menu items and a download panel on web players.",
+    "description": "Extension description (132 characters at most)"
+  },
+  "actionTitle": {
+    "message": "WDM - Web Download Manager (click to toggle integration)",
+    "description": "Toolbar button tooltip"
+  },
+  "actionDisabled": {
+    "message": "WDM - Web Download Manager [DISABLED] (click to toggle integration)",
+    "description": "Toolbar button tooltip while WDM is switched off for the tab"
+  },
+  "badgeDown": {
+    "message": "WDM is not running — downloads stay in the browser",
+    "description": "Tooltip when the native app is unreachable"
+  },
+  "badgeOff": {
+    "message": "WDM interception is paused",
+    "description": "Tooltip when capture is toggled off"
+  },
+  "badgeNoHost": {
+    "message": "WDM isn't enabled for this browser — tick it in Options → General",
+    "description": "Tooltip when the host is not registered for this browser"
+  },
+  "menuLink": {
+    "message": "Download with WDM",
+    "description": "Context menu on links"
+  },
+  "menuMedia": {
+    "message": "Download with WDM",
+    "description": "Context menu on media elements"
+  },
+  "menuVideo": {
+    "message": "Download this video with WDM",
+    "description": "Context menu on pages with video"
+  },
+  "menuUnhide": {
+    "message": "Show WDM video button on this site",
+    "description": "Context menu — restore the floating video button where it was hidden"
+  },
+  "menuAll": {
+    "message": "Download all links with WDM",
+    "description": "Context menu — grab all links on the page"
+  },
+  "menuSel": {
+    "message": "Download selected links with WDM",
+    "description": "Context menu on text selection"
+  },
+  "menuTransfer": {
+    "message": "Transfer download to WDM",
+    "description": "Context menu — hand a running browser download to WDM"
+  },
+  "actMedia": {
+    "message": "Media found on this page...",
+    "description": "Toolbar button context menu — list the page's media"
+  },
+  "videoPill": {
+    "message": "Download this video",
+    "description": "Download panel over web players"
+  },
+  "videoPillProtected": {
+    "message": "Protected content",
+    "description": "Download panel over a DRM-protected player"
+  },
+  "videoPillErr": {
+    "message": "WDM unreachable",
+    "description": "Download panel when WDM can't be reached"
+  },
+  "audioPill": {
+    "message": "Download this audio",
+    "description": "Download panel over audio players"
+  },
+  "selPanel": {
+    "message": "Download selected file(s) with WDM",
+    "description": "Panel shown when the selection contains links"
+  },
+  "popAll": {
+    "message": "Download all links",
+    "description": "Media list button"
+  },
+  "popOpen": {
+    "message": "Open WDM",
+    "description": "Toolbar context menu / media list button"
+  },
+  "popCapture": {
+    "message": "Intercept browser downloads",
+    "description": "Media list capture toggle"
+  },
+  "popNoMedia": {
+    "message": "No videos found on this page",
+    "description": "Empty media list"
+  },
+  "popShowPill": {
+    "message": "Show video button on this site",
+    "description": "Media list row to un-hide the video panel on this site"
+  },
+  "popDownload": {
+    "message": "Download",
+    "description": "Media item button"
+  },
+  "popOn": {
+    "message": "connected",
+    "description": "Status when the app is running"
+  },
+  "popOff": {
+    "message": "not running",
+    "description": "Status when the app is unreachable"
+  },
+  "popNoHost": {
+    "message": "not enabled in this browser",
+    "description": "Status when the native host is not registered for this browser"
+  },
+  "popHostExit": {
+    "message": "host failed to start",
+    "description": "Status when the native messaging host exits"
+  },
+  "popProtected": {
+    "message": "This stream is protected (DRM) — WDM can't download it.",
+    "description": "Media list note for DRM streams"
+  },
+  "popDlFail": {
+    "message": "WDM did not accept the download",
+    "description": "Media item error"
+  },
+  "cannotContact": {
+    "message": "WDM could not be reached. Make sure Web Download Manager is installed and running, then try again.",
+    "description": "Alert when a menu action can't reach the app"
+  },
+  "cannotFindLinks": {
+    "message": "WDM could not find any links.",
+    "description": "Alert when a link grab finds nothing"
+  },
+  "welInstalled": {
+    "message": "The WDM browser extension is installed. Downloads you start in this browser go to WDM, and a \"Download this video\" panel appears over web players when WDM finds something to download.",
+    "description": "Welcome page after install"
+  },
+  "welUpdated": {
+    "message": "The WDM browser extension was updated. Open tabs keep working without a reload.",
+    "description": "Welcome page after update"
+  },
+  "welMissing": {
+    "message": "The extension can't reach WDM. Install WDM, then tick this browser in WDM's Options → General (\"Capture downloads from the following browsers\"), and restart the browser.",
+    "description": "Welcome page when WDM can't be reached; the quoted label is WDM's English dialog text"
+  },
+  "welTipToolbar": {
+    "message": "Click the WDM button on the toolbar to switch WDM off or on for the current tab; right-click it for more.",
+    "description": "Welcome page tip"
+  },
+  "welTipKeys": {
+    "message": "Hold Alt while clicking a link to leave that download to the browser, or Ins to force WDM to take it (Options → General → Keys).",
+    "description": "Welcome page tip"
+  },
+  "welTipMenus": {
+    "message": "Right-click a link, a selection or a page for the \"Download with WDM\" items.",
+    "description": "Welcome page tip"
+  },
+  "welIncognito": {
+    "message": "To use WDM in private windows, allow this extension in private (incognito / InPrivate) windows on the browser's extensions page.",
+    "description": "Welcome page note"
+  },
+  "welClose": {
+    "message": "Close",
+    "description": "Welcome page button"
+  },
+  "videoPillMore": {
+    "message": "Other qualities",
+    "description": "Download panel: folded list of the remaining qualities"
+  },
+  "videoPillLooking": {
+    "message": "Looking for the qualities…",
+    "description": "Download panel while the list loads"
+  },
+  "videoPillOptions": {
+    "message": "Panel options",
+    "description": "Download panel options button"
+  },
+  "videoPillClose": {
+    "message": "Close",
+    "description": "Download panel close button"
+  },
+  "videoPillHidePage": {
+    "message": "Hide the panel on this page",
+    "description": "Download panel options menu"
+  },
+  "videoPillHideSite": {
+    "message": "Don't show the panel on this site",
+    "description": "Download panel options menu"
+  },
+  "videoPillMini": {
+    "message": "Mini panel",
+    "description": "Download panel options menu: switch to the small panel"
+  },
+  "videoPillFull": {
+    "message": "Full panel",
+    "description": "Download panel options menu: switch to the full panel"
+  },
+  "popVideo": {
+    "message": "Video",
+    "description": "Media list heading"
+  },
+  "popAudio": {
+    "message": "Audio",
+    "description": "Media list heading"
+  },
+  "popSubs": {
+    "message": "Subtitles",
+    "description": "Media list heading"
+  }
+}

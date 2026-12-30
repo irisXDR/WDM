@@ -1,0 +1,159 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+WDM - Web Download Manager, an open sourced
+multi platform Download Manager written in RUST
+
+Copyright (C) 2026-present irisXDR <https://github.com/irisXDR>
+
+This file is part of WDM.
+
+WDM is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License v3.0 as published
+by the Free Software Foundation, either version 3 of the License, or
+(at your option) any later version.
+
+WDM is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+GNU Affero General Public License v3.0 for more details.
+
+WDM is inspired from IDM
+
+You should have received a copy of the GNU Affero General Public License v3.0
+along with WDM.  If not, see <http://www.gnu.org/licenses/>.
+-->
+
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
+     xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
+  <Package Name="WDM - Web Download Manager"
+           Manufacturer="irisXDR"
+           Version="$(var.WDM_VERSION)"
+           UpgradeCode="7f3c2a10-8d4e-4b6a-9c1f-2e5a7b8d9f01"
+           Scope="perMachine">
+    <MajorUpgrade AllowSameVersionUpgrades="yes" Schedule="afterInstallExecute" DowngradeErrorMessage="A newer version of WDM is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+    <Icon Id="AppIcon" SourceFile="res\app.ico" />
+    <Property Id="ARPPRODUCTICON" Value="AppIcon" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/irisXDR/WDM" />
+    <!-- Reinstalling an equal or older build must rewrite files and
+         registry values (e, m) rather than skip them: the previous
+         product may be damaged or partially removed. -->
+    <Property Id="REINSTALLMODE" Value="emus" />
+
+    <ui:WixUI Id="WixUI_InstallDir" />
+    <!-- required by WixUI_InstallDir: the directory the browse dialog
+         edits — without it the setup dies with error 2819. -->
+    <Property Id="WIXUI_INSTALLDIR" Value="INSTALLFOLDER" />
+    <WixVariable Id="WixUILicenseRtf" Value="packaging\windows\license.rtf" />
+
+    <!-- Gracefully quit a running WDM before file validation. The stock
+         files-in-use flow cannot do it: the Restart Manager closes GUI
+         apps with WM_CLOSE, which WDM treats as a user X — it hides to
+         the tray and keeps the exe locked, and the install then completes
+         over a half-written mix (corrupt until reboot). The exit verb of
+         wdm.exe forwards the real quit over IPC (engine stop + final save), then
+         sweeps image-locking native-host strays. Immediate+impersonated
+         so it shares the user's session, IPC endpoint and token file;
+         runs unconditionally — a no-op when nothing is running or the
+         file is absent (fresh install). -->
+    <CustomAction Id="QuitRunningWdm" FileRef="wdm.exe" ExeCommand="--exit"
+                  Execute="immediate" Impersonate="yes" Return="ignore" />
+    <!-- Stop the interception helper's task instance before file
+         removal/replacement. Goes through the scheduler rather than the
+         exe's own stop-interception-helper verb, because that verb reads the
+         status file in the CALLING user profile — the deferred action
+         runs as SYSTEM, so it cannot even see the user's helper state;
+         schtasks /end stops the instance regardless of caller profile.
+         Ignore-failure: no task on a fresh install is normal. -->
+    <CustomAction Id="StopInterceptionTask" Directory="System64Folder"
+                  ExeCommand="&quot;[System64Folder]schtasks.exe&quot; /end /tn &quot;WDM Interception Helper&quot;"
+                  Execute="deferred" Impersonate="no" Return="ignore" />
+    <!-- Uninstall only: drop the interception helper's logon task and
+         stop a running helper BEFORE its files are removed — the helper
+         is the same wdm.exe image, so it must be dead for removal to
+         succeed without a reboot. Deferred so the installed exe (not a
+         pre-replacement or missing one) runs it, elevated because task
+         deletion and cross-session process termination need it. -->
+    <CustomAction Id="RemoveInterception" FileRef="wdm.exe" ExeCommand="--uninstall-interception"
+                  Execute="deferred" Impersonate="no" Return="ignore" />
+    <!-- Bring the GUI back up in the user's session after install and
+         upgrade, and register+start the interception helper: the verb
+         inside wdm.exe rides the task scheduler into the user's session
+         (deferred/commit actions are SYSTEM in session 0, a directly
+         spawned GUI would be invisible and hold the wrong data dir).
+         Commit execution — runs after successful file replacement,
+         never during rollback. -->
+    <CustomAction Id="StartInstalledWdm" FileRef="wdm.exe" ExeCommand="--post-install-relaunch &quot;[LogonUser]&quot;"
+                  Execute="commit" Impersonate="no" Return="ignore" />
+    <InstallExecuteSequence>
+      <Custom Action="QuitRunningWdm" Before="InstallValidate" Condition="NOT UPGRADINGPRODUCTCODE" />
+      <Custom Action="StopInterceptionTask" Before="RemoveInterception" Condition="NOT UPGRADINGPRODUCTCODE" />
+      <Custom Action="RemoveInterception" Before="RemoveFiles" Condition="Installed AND REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
+      <Custom Action="StartInstalledWdm" Before="InstallFinalize" Condition="NOT (REMOVE=&quot;ALL&quot;) AND NOT UPGRADINGPRODUCTCODE" />
+    </InstallExecuteSequence>
+
+    <Feature Id="Main" Title="WDM" Level="1">
+      <ComponentGroupRef Id="AppFiles" />
+      <ComponentGroupRef Id="Shortcuts" />
+    </Feature>
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="WDM">
+        <Directory Id="ExtDir" Name="extension" />
+      </Directory>
+    </StandardDirectory>
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Directory Id="StartMenuDir" Name="WDM" />
+    </StandardDirectory>
+
+    <ComponentGroup Id="AppFiles">
+      <Component Directory="INSTALLFOLDER">
+        <File Id="wdm.exe" Source="target\release\wdm.exe" KeyPath="yes" />
+      </Component>
+      <Component Directory="INSTALLFOLDER" Guid="a1b2c3d4-5e6f-7a8b-9c0d-1e2f3a4b5c6d">
+        <File Id="wdm_mcp.exe" Source="target\release\wdm-mcp.exe" />
+      </Component>
+      <Component Directory="INSTALLFOLDER">
+        <File Source="LICENSE" Name="LICENSE.txt" />
+      </Component>
+      <Files Directory="ExtDir" Include="$(sys.SOURCEFILEDIR)..\..\extension\**" />
+      <!-- WinDivert: the Microsoft-attestation-signed packet-diversion
+           driver behind kernel-level plaintext interception (LGPLv3,
+           verbatim redistribution — license text ships alongside).
+           Chain of custody and hashes: driver/windivert/SOURCE.md. -->
+      <Component Directory="INSTALLFOLDER" Guid="5e6f7a8b-9c0d-1e2f-3a4b-5c6d7e8f9a0b">
+        <File Source="driver\windivert\bin\WinDivert.dll" />
+      </Component>
+      <Component Directory="INSTALLFOLDER" Guid="6f7a8b9c-0d1e-2f3a-4b5c-6d7e8f9a0b1c">
+        <File Source="driver\windivert\bin\WinDivert64.sys" />
+      </Component>
+      <Component Directory="INSTALLFOLDER" Guid="7a8b9c0d-1e2f-3a4b-5c6d-7e8f9a0b1c2d">
+        <File Source="driver\windivert\bin\WinDivert-LICENSE.txt" />
+      </Component>
+      <Component Directory="INSTALLFOLDER" Guid="3d4e5f6a-7b8c-9d0e-1f2a-3b4c5d6e7f8a">
+        <!-- Signed extension for registry-based install — packed by
+             tools/pack_crx.py (WDM_EXT_KEY) before the MSI build. -->
+        <File Source="dist\wdm_ext.crx" />
+      </Component>
+      <!-- Machine-wide logon startup: every signing-in user gets WDM in
+           the tray with no per-user setup. The startup verb inside
+           wdm.exe consults the user's persisted launch_on_startup
+           preference and exits silently when they opted out, so this
+           value stays registered machine-wide even for opt-out users.
+           Removed with the product on uninstall. -->
+      <Component Id="StartupRegistration" Directory="INSTALLFOLDER" Guid="BF28B4CA-7BE5-45BD-B613-ADEB80542704" Bitness="always64"><RegistryValue Root="HKLM" Key="Software\Microsoft\Windows\CurrentVersion\Run" Name="WDM Startup" Type="string" Value="&quot;[#wdm.exe]&quot; --startup" KeyPath="yes" /></Component>
+    </ComponentGroup>
+
+    <ComponentGroup Id="Shortcuts">
+      <Component Directory="StartMenuDir">
+        <Shortcut Name="WDM - Web Download Manager"
+                  Target="[INSTALLFOLDER]wdm.exe"
+                  WorkingDirectory="INSTALLFOLDER"
+                  Icon="AppIcon" />
+        <RemoveFolder Id="StartMenuDir" On="uninstall" />
+        <RegistryValue Root="HKCU" Key="Software\irisXDR\WDM"
+                       Name="installed" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </ComponentGroup>
+  </Package>
+</Wix>

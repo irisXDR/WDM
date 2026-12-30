@@ -1,0 +1,128 @@
+{
+  "extName": {
+    "message": "WDM 整合模組"
+  },
+  "extDesc": {
+    "message": "WDM - Web Download Manager 瀏覽器整合：將下載交給 WDM，新增選單項目，並在網頁播放器上顯示下載面板。"
+  },
+  "actionTitle": {
+    "message": "WDM - Web Download Manager（按一下以開啟/關閉整合）"
+  },
+  "actionDisabled": {
+    "message": "WDM - Web Download Manager [已停用]（按一下以開啟/關閉整合）"
+  },
+  "badgeDown": {
+    "message": "WDM 未執行 — 下載會留在瀏覽器中"
+  },
+  "badgeOff": {
+    "message": "WDM 下載擷取已暫停"
+  },
+  "badgeNoHost": {
+    "message": "WDM 未對此瀏覽器啟用 — 請在 Options → General 中勾選"
+  },
+  "menuLink": {
+    "message": "使用 WDM 下載"
+  },
+  "menuMedia": {
+    "message": "使用 WDM 下載"
+  },
+  "menuVideo": {
+    "message": "使用 WDM 下載此影片"
+  },
+  "menuUnhide": {
+    "message": "在此網站顯示 WDM 影片按鈕"
+  },
+  "menuAll": {
+    "message": "使用 WDM 下載所有連結"
+  },
+  "menuSel": {
+    "message": "使用 WDM 下載選取的連結"
+  },
+  "menuTransfer": {
+    "message": "將下載轉交給 WDM"
+  },
+  "actMedia": {
+    "message": "此頁面上找到的媒體..."
+  },
+  "videoPill": {
+    "message": "下載此影片"
+  },
+  "videoPillProtected": {
+    "message": "受保護的內容"
+  },
+  "videoPillErr": {
+    "message": "無法連線至 WDM"
+  },
+  "audioPill": {
+    "message": "下載此音訊"
+  },
+  "selPanel": {
+    "message": "使用 WDM 下載選取的檔案"
+  },
+  "popAll": {
+    "message": "下載所有連結"
+  },
+  "popOpen": {
+    "message": "開啟 WDM"
+  },
+  "popCapture": {
+    "message": "擷取瀏覽器下載"
+  },
+  "popNoMedia": {
+    "message": "此頁面上找不到影片"
+  },
+  "popShowPill": {
+    "message": "在此網站顯示影片按鈕"
+  },
+  "popDownload": {
+    "message": "下載"
+  },
+  "popOn": {
+    "message": "已連線"
+  },
+  "popOff": {
+    "message": "未執行"
+  },
+  "popNoHost": {
+    "message": "未在此瀏覽器中啟用"
+  },
+  "popHostExit": {
+    "message": "主機程式無法啟動"
+  },
+  "popProtected": {
+    "message": "此串流受保護（DRM）— WDM 無法下載。"
+  },
+  "popDlFail": {
+    "message": "WDM 未接受此下載"
+  },
+  "cannotContact": {
+    "message": "無法連線至 WDM。請確認 Web Download Manager 已安裝並正在執行，然後再試一次。"
+  },
+  "cannotFindLinks": {
+    "message": "WDM 找不到任何連結。"
+  },
+  "welInstalled": {
+    "message": "WDM 瀏覽器擴充功能已安裝。在此瀏覽器中開始的下載會交給 WDM；當 WDM 找到可下載的內容時，網頁播放器上會出現「下載此影片」面板。"
+  },
+  "welUpdated": {
+    "message": "WDM 瀏覽器擴充功能已更新。已開啟的分頁無須重新載入即可繼續運作。"
+  },
+  "welMissing": {
+    "message": "擴充功能無法連線至 WDM。請安裝 WDM，然後在 WDM 的 Options → General 中勾選此瀏覽器（「Capture downloads from the following browsers」），並重新啟動瀏覽器。"
+  },
+  "welTipToolbar": {
+    "message": "按一下工具列上的 WDM 按鈕，即可為目前分頁關閉或開啟 WDM；按右鍵可查看更多選項。"
+  },
+  "welTipKeys": {
+    "message": "按一下連結時按住 Alt 可將下載留給瀏覽器，按住 Ins 可強制由 WDM 接手（Options → General → Keys）。"
+  },
+  "welTipMenus": {
+    "message": "在連結、選取的文字或頁面上按右鍵，即可使用「使用 WDM 下載」項目。"
+  },
+  "welIncognito": {
+    "message": "若要在私密視窗中使用 WDM，請在瀏覽器的擴充功能頁面中允許此擴充功能在私密視窗（無痕 / InPrivate）中執行。"
+  },
+  "welClose": {
+    "message": "關閉"
+  }
+}

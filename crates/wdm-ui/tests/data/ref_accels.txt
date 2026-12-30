@@ -1,0 +1,10 @@
+# key | mods(+required -forbidden) | list-only(enter_ok) | action
+Delete | -ctrl | no | Cmd::CtxRemove
+Enter | -ctrl -shift | yes | Cmd::CtxProps
+Ctrl+A | +ctrl -shift | no | SelectAll
+Ctrl+F | +ctrl -shift | no | Cmd::Find
+F3 | -ctrl | no | Cmd::FindNext
+F5 | -ctrl | no | RefreshList
+Ctrl+M | +ctrl -shift | no | Cmd::CtxMoveRename
+Ctrl+O | +ctrl -shift | no | Cmd::CtxOpen
+Ctrl+Shift+O | +ctrl +shift | no | Cmd::CtxOpenFolder

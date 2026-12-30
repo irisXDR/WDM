@@ -1,0 +1,128 @@
+{
+  "extName": {
+    "message": "โมดูลเชื่อมต่อ WDM"
+  },
+  "extDesc": {
+    "message": "การเชื่อมต่อ WDM - Web Download Manager กับเบราว์เซอร์: ส่งการดาวน์โหลดไปยัง WDM เพิ่มเมนูและแผงดาวน์โหลดบนเครื่องเล่นเว็บ"
+  },
+  "actionTitle": {
+    "message": "WDM - Web Download Manager (คลิกเพื่อเปิด/ปิดการเชื่อมต่อ)"
+  },
+  "actionDisabled": {
+    "message": "WDM - Web Download Manager [ปิดใช้งาน] (คลิกเพื่อเปิด/ปิดการเชื่อมต่อ)"
+  },
+  "badgeDown": {
+    "message": "WDM ไม่ได้ทำงานอยู่ — การดาวน์โหลดจะอยู่ในเบราว์เซอร์"
+  },
+  "badgeOff": {
+    "message": "การดักจับของ WDM หยุดชั่วคราว"
+  },
+  "badgeNoHost": {
+    "message": "WDM ไม่ได้เปิดใช้สำหรับเบราว์เซอร์นี้ — ทำเครื่องหมายที่ Options → General"
+  },
+  "menuLink": {
+    "message": "ดาวน์โหลดด้วย WDM"
+  },
+  "menuMedia": {
+    "message": "ดาวน์โหลดด้วย WDM"
+  },
+  "menuVideo": {
+    "message": "ดาวน์โหลดวิดีโอนี้ด้วย WDM"
+  },
+  "menuUnhide": {
+    "message": "แสดงปุ่มวิดีโอของ WDM บนไซต์นี้"
+  },
+  "menuAll": {
+    "message": "ดาวน์โหลดลิงก์ทั้งหมดด้วย WDM"
+  },
+  "menuSel": {
+    "message": "ดาวน์โหลดลิงก์ที่เลือกด้วย WDM"
+  },
+  "menuTransfer": {
+    "message": "โอนการดาวน์โหลดไปยัง WDM"
+  },
+  "actMedia": {
+    "message": "สื่อที่พบในหน้านี้..."
+  },
+  "videoPill": {
+    "message": "ดาวน์โหลดวิดีโอนี้"
+  },
+  "videoPillProtected": {
+    "message": "เนื้อหาที่มีการป้องกัน"
+  },
+  "videoPillErr": {
+    "message": "ติดต่อ WDM ไม่ได้"
+  },
+  "audioPill": {
+    "message": "ดาวน์โหลดเสียงนี้"
+  },
+  "selPanel": {
+    "message": "ดาวน์โหลดไฟล์ที่เลือกด้วย WDM"
+  },
+  "popAll": {
+    "message": "ดาวน์โหลดลิงก์ทั้งหมด"
+  },
+  "popOpen": {
+    "message": "เปิด WDM"
+  },
+  "popCapture": {
+    "message": "ดักจับการดาวน์โหลดของเบราว์เซอร์"
+  },
+  "popNoMedia": {
+    "message": "ไม่พบวิดีโอในหน้านี้"
+  },
+  "popShowPill": {
+    "message": "แสดงปุ่มวิดีโอบนไซต์นี้"
+  },
+  "popDownload": {
+    "message": "ดาวน์โหลด"
+  },
+  "popOn": {
+    "message": "เชื่อมต่อแล้ว"
+  },
+  "popOff": {
+    "message": "ไม่ได้ทำงาน"
+  },
+  "popNoHost": {
+    "message": "ไม่ได้เปิดใช้ในเบราว์เซอร์นี้"
+  },
+  "popHostExit": {
+    "message": "เริ่มโฮสต์ไม่สำเร็จ"
+  },
+  "popProtected": {
+    "message": "สตรีมนี้มีการป้องกัน (DRM) — WDM ไม่สามารถดาวน์โหลดได้"
+  },
+  "popDlFail": {
+    "message": "WDM ไม่ยอมรับการดาวน์โหลด"
+  },
+  "cannotContact": {
+    "message": "ติดต่อ WDM ไม่ได้ ตรวจสอบว่าได้ติดตั้ง Web Download Manager และเปิดใช้งานอยู่ แล้วลองอีกครั้ง"
+  },
+  "cannotFindLinks": {
+    "message": "WDM ไม่พบลิงก์ใด ๆ"
+  },
+  "welInstalled": {
+    "message": "ติดตั้งส่วนขยาย WDM สำหรับเบราว์เซอร์แล้ว การดาวน์โหลดที่คุณเริ่มในเบราว์เซอร์นี้จะส่งไปยัง WDM และแผง “ดาวน์โหลดวิดีโอนี้” จะปรากฏบนเครื่องเล่นเว็บเมื่อ WDM พบสิ่งที่ดาวน์โหลดได้"
+  },
+  "welUpdated": {
+    "message": "อัปเดตส่วนขยาย WDM สำหรับเบราว์เซอร์แล้ว แท็บที่เปิดอยู่ยังทำงานต่อได้โดยไม่ต้องโหลดใหม่"
+  },
+  "welMissing": {
+    "message": "ส่วนขยายติดต่อ WDM ไม่ได้ ติดตั้ง WDM แล้วทำเครื่องหมายเบราว์เซอร์นี้ใน Options → General ของ WDM (“Capture downloads from the following browsers”) จากนั้นรีสตาร์ตเบราว์เซอร์"
+  },
+  "welTipToolbar": {
+    "message": "คลิกปุ่ม WDM บนแถบเครื่องมือเพื่อปิดหรือเปิด WDM สำหรับแท็บปัจจุบัน คลิกขวาเพื่อดูเพิ่มเติม"
+  },
+  "welTipKeys": {
+    "message": "กด Alt ค้างไว้ขณะคลิกลิงก์เพื่อให้เบราว์เซอร์ดาวน์โหลดเอง หรือกด Ins ค้างไว้เพื่อบังคับให้ WDM รับไป (Options → General → Keys)"
+  },
+  "welTipMenus": {
+    "message": "คลิกขวาที่ลิงก์ ข้อความที่เลือก หรือหน้าเว็บ เพื่อดูรายการ “ดาวน์โหลดด้วย WDM”"
+  },
+  "welIncognito": {
+    "message": "หากต้องการใช้ WDM ในหน้าต่างส่วนตัว ให้อนุญาตส่วนขยายนี้ในหน้าต่างส่วนตัว (ไม่ระบุตัวตน / InPrivate) ที่หน้าส่วนขยายของเบราว์เซอร์"
+  },
+  "welClose": {
+    "message": "ปิด"
+  }
+}

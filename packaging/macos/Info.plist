@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+WDM - Web Download Manager, an open sourced
+multi platform Download Manager written in RUST
+
+Copyright (C) 2026-present irisXDR <https://github.com/irisXDR>
+
+This file is part of WDM.
+
+WDM is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License v3.0 as published
+by the Free Software Foundation, either version 3 of the License, or
+(at your option) any later version.
+
+WDM is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+GNU Affero General Public License v3.0 for more details.
+
+WDM is inspired from IDM
+
+You should have received a copy of the GNU Affero General Public License v3.0
+along with WDM.  If not, see <http://www.gnu.org/licenses/>.
+-->
+
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleName</key>
+    <string>WDM</string>
+    <key>CFBundleDisplayName</key>
+    <string>WDM - Web Download Manager</string>
+    <key>CFBundleIdentifier</key>
+    <string>io.github.irisxdr.wdm</string>
+    <key>CFBundleVersion</key>
+    <string>1.0.0</string>
+    <key>CFBundleShortVersionString</key>
+    <string>1.0.0</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleExecutable</key>
+    <string>wdm</string>
+    <key>CFBundleIconFile</key>
+    <string>AppIcon</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>11.0</string>
+    <key>NSHighResolutionCapable</key>
+    <true/>
+    <key>NSSupportsAutomaticGraphicsSwitching</key>
+    <true/>
+</dict>
+</plist>

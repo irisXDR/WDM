@@ -1,0 +1,128 @@
+{
+  "extName": {
+    "message": "Moduł integracji WDM"
+  },
+  "extDesc": {
+    "message": "Integracja WDM - Web Download Manager z przeglądarką: przekazuje pobierania do WDM, dodaje polecenia menu i panel nad odtwarzaczami."
+  },
+  "actionTitle": {
+    "message": "WDM - Web Download Manager (kliknij, aby włączyć/wyłączyć integrację)"
+  },
+  "actionDisabled": {
+    "message": "WDM - Web Download Manager [WYŁĄCZONY] (kliknij, aby włączyć/wyłączyć integrację)"
+  },
+  "badgeDown": {
+    "message": "WDM nie jest uruchomiony — pobierania pozostają w przeglądarce"
+  },
+  "badgeOff": {
+    "message": "Przechwytywanie przez WDM jest wstrzymane"
+  },
+  "badgeNoHost": {
+    "message": "WDM nie jest włączony dla tej przeglądarki — zaznacz ją w Options → General"
+  },
+  "menuLink": {
+    "message": "Pobierz za pomocą WDM"
+  },
+  "menuMedia": {
+    "message": "Pobierz za pomocą WDM"
+  },
+  "menuVideo": {
+    "message": "Pobierz ten film za pomocą WDM"
+  },
+  "menuUnhide": {
+    "message": "Pokaż przycisk wideo WDM na tej stronie"
+  },
+  "menuAll": {
+    "message": "Pobierz wszystkie linki za pomocą WDM"
+  },
+  "menuSel": {
+    "message": "Pobierz zaznaczone linki za pomocą WDM"
+  },
+  "menuTransfer": {
+    "message": "Przekaż pobieranie do WDM"
+  },
+  "actMedia": {
+    "message": "Multimedia znalezione na tej stronie..."
+  },
+  "videoPill": {
+    "message": "Pobierz ten film"
+  },
+  "videoPillProtected": {
+    "message": "Treść chroniona"
+  },
+  "videoPillErr": {
+    "message": "WDM jest nieosiągalny"
+  },
+  "audioPill": {
+    "message": "Pobierz to audio"
+  },
+  "selPanel": {
+    "message": "Pobierz zaznaczone pliki za pomocą WDM"
+  },
+  "popAll": {
+    "message": "Pobierz wszystkie linki"
+  },
+  "popOpen": {
+    "message": "Otwórz WDM"
+  },
+  "popCapture": {
+    "message": "Przechwytuj pobierania przeglądarki"
+  },
+  "popNoMedia": {
+    "message": "Nie znaleziono filmów na tej stronie"
+  },
+  "popShowPill": {
+    "message": "Pokaż przycisk wideo na tej stronie"
+  },
+  "popDownload": {
+    "message": "Pobierz"
+  },
+  "popOn": {
+    "message": "połączono"
+  },
+  "popOff": {
+    "message": "nie działa"
+  },
+  "popNoHost": {
+    "message": "nie włączono w tej przeglądarce"
+  },
+  "popHostExit": {
+    "message": "nie udało się uruchomić hosta"
+  },
+  "popProtected": {
+    "message": "Ten strumień jest chroniony (DRM) — WDM nie może go pobrać."
+  },
+  "popDlFail": {
+    "message": "WDM nie przyjął pobierania"
+  },
+  "cannotContact": {
+    "message": "Nie można połączyć się z WDM. Upewnij się, że Web Download Manager jest zainstalowany i uruchomiony, a następnie spróbuj ponownie."
+  },
+  "cannotFindLinks": {
+    "message": "WDM nie znalazł żadnych linków."
+  },
+  "welInstalled": {
+    "message": "Rozszerzenie WDM jest zainstalowane. Pobierania rozpoczęte w tej przeglądarce trafiają do WDM, a nad odtwarzaczami internetowymi pojawia się panel „Pobierz ten film”, gdy WDM znajdzie coś do pobrania."
+  },
+  "welUpdated": {
+    "message": "Rozszerzenie WDM zostało zaktualizowane. Otwarte karty działają dalej bez przeładowania."
+  },
+  "welMissing": {
+    "message": "Rozszerzenie nie może połączyć się z WDM. Zainstaluj WDM, zaznacz tę przeglądarkę w Options → General w WDM („Capture downloads from the following browsers”) i uruchom przeglądarkę ponownie."
+  },
+  "welTipToolbar": {
+    "message": "Kliknij przycisk WDM na pasku narzędzi, aby wyłączyć lub włączyć WDM dla bieżącej karty; kliknij prawym przyciskiem, aby zobaczyć więcej."
+  },
+  "welTipKeys": {
+    "message": "Przytrzymaj Alt podczas klikania linku, aby zostawić pobieranie przeglądarce, lub Ins, aby wymusić przejęcie przez WDM (Options → General → Keys)."
+  },
+  "welTipMenus": {
+    "message": "Kliknij prawym przyciskiem link, zaznaczenie lub stronę, aby zobaczyć polecenia „Pobierz za pomocą WDM”."
+  },
+  "welIncognito": {
+    "message": "Aby używać WDM w oknach prywatnych, zezwól na to rozszerzenie w oknach prywatnych (incognito / InPrivate) na stronie rozszerzeń przeglądarki."
+  },
+  "welClose": {
+    "message": "Zamknij"
+  }
+}

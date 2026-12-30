@@ -1,0 +1,13 @@
+# name | default width | default visibility | alignment
+File Name | 225 | 1 | left
+Q | 30 | 1 | left
+Size | 113 | 1 | left
+Status | 98 | 1 | left
+Time left | 113 | 1 | left
+Transfer rate | 143 | 1 | left
+Last Try Date | 98 | 1 | left
+Description | 300 | 1 | left
+Date Added | 120 | 0 | left
+Save To | 160 | 0 | left
+Referer | 140 | 0 | left
+Parent web page | 140 | 0 | left

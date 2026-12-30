@@ -1,0 +1,128 @@
+{
+  "extName": {
+    "message": "WDM-integratiemodule"
+  },
+  "extDesc": {
+    "message": "Browserintegratie voor WDM - Web Download Manager: stuurt downloads naar WDM, met menu-items en een downloadpaneel bij webspelers."
+  },
+  "actionTitle": {
+    "message": "WDM - Web Download Manager (klik om de integratie aan/uit te zetten)"
+  },
+  "actionDisabled": {
+    "message": "WDM - Web Download Manager [UITGESCHAKELD] (klik om de integratie aan/uit te zetten)"
+  },
+  "badgeDown": {
+    "message": "WDM is niet actief — downloads blijven in de browser"
+  },
+  "badgeOff": {
+    "message": "Overnemen door WDM is gepauzeerd"
+  },
+  "badgeNoHost": {
+    "message": "WDM is niet ingeschakeld voor deze browser — vink hem aan in Options → General"
+  },
+  "menuLink": {
+    "message": "Downloaden met WDM"
+  },
+  "menuMedia": {
+    "message": "Downloaden met WDM"
+  },
+  "menuVideo": {
+    "message": "Deze video downloaden met WDM"
+  },
+  "menuUnhide": {
+    "message": "WDM-videoknop op deze site tonen"
+  },
+  "menuAll": {
+    "message": "Alle links downloaden met WDM"
+  },
+  "menuSel": {
+    "message": "Geselecteerde links downloaden met WDM"
+  },
+  "menuTransfer": {
+    "message": "Download overdragen aan WDM"
+  },
+  "actMedia": {
+    "message": "Media gevonden op deze pagina..."
+  },
+  "videoPill": {
+    "message": "Deze video downloaden"
+  },
+  "videoPillProtected": {
+    "message": "Beveiligde inhoud"
+  },
+  "videoPillErr": {
+    "message": "WDM onbereikbaar"
+  },
+  "audioPill": {
+    "message": "Deze audio downloaden"
+  },
+  "selPanel": {
+    "message": "Geselecteerde bestand(en) downloaden met WDM"
+  },
+  "popAll": {
+    "message": "Alle links downloaden"
+  },
+  "popOpen": {
+    "message": "WDM openen"
+  },
+  "popCapture": {
+    "message": "Browserdownloads overnemen"
+  },
+  "popNoMedia": {
+    "message": "Geen video's gevonden op deze pagina"
+  },
+  "popShowPill": {
+    "message": "Videoknop op deze site tonen"
+  },
+  "popDownload": {
+    "message": "Downloaden"
+  },
+  "popOn": {
+    "message": "verbonden"
+  },
+  "popOff": {
+    "message": "niet actief"
+  },
+  "popNoHost": {
+    "message": "niet ingeschakeld in deze browser"
+  },
+  "popHostExit": {
+    "message": "host kon niet starten"
+  },
+  "popProtected": {
+    "message": "Deze stream is beveiligd (DRM) — WDM kan hem niet downloaden."
+  },
+  "popDlFail": {
+    "message": "WDM heeft de download niet geaccepteerd"
+  },
+  "cannotContact": {
+    "message": "WDM is niet bereikbaar. Controleer of Web Download Manager is geïnstalleerd en actief is en probeer het opnieuw."
+  },
+  "cannotFindLinks": {
+    "message": "WDM heeft geen links gevonden."
+  },
+  "welInstalled": {
+    "message": "De WDM-extensie is geïnstalleerd. Downloads die u in deze browser start, gaan naar WDM, en boven webspelers verschijnt een paneel 'Deze video downloaden' wanneer WDM iets te downloaden vindt."
+  },
+  "welUpdated": {
+    "message": "De WDM-extensie is bijgewerkt. Geopende tabbladen blijven werken zonder opnieuw te laden."
+  },
+  "welMissing": {
+    "message": "De extensie kan WDM niet bereiken. Installeer WDM, vink deze browser aan in Options → General van WDM ('Capture downloads from the following browsers') en start de browser opnieuw."
+  },
+  "welTipToolbar": {
+    "message": "Klik op de WDM-knop in de werkbalk om WDM voor het huidige tabblad uit of aan te zetten; klik met rechts voor meer."
+  },
+  "welTipKeys": {
+    "message": "Houd Alt ingedrukt terwijl u op een link klikt om de download aan de browser over te laten, of Ins om WDM hem te laten overnemen (Options → General → Keys)."
+  },
+  "welTipMenus": {
+    "message": "Klik met rechts op een link, een selectie of een pagina voor de items 'Downloaden met WDM'."
+  },
+  "welIncognito": {
+    "message": "Om WDM in privévensters te gebruiken, staat u deze extensie toe in privévensters (incognito / InPrivate) op de extensiepagina van de browser."
+  },
+  "welClose": {
+    "message": "Sluiten"
+  }
+}

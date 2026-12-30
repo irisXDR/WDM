@@ -1,0 +1,136 @@
+menu &Tasks
+item &Add new download | AddUrl
+item Add &batch download | AddBatch
+item Add batch download from &clipboard | AddBatchClip
+item Run site &grabber | Grabber
+sep
+item Show &drop target | DropTarget
+sep
+submenu E&xport
+  item To WDM export &file | ExportEf2
+  item To &text file | ExportTxt
+submenu &Import
+  item &From WDM export file | ImportEf2
+  item From &text file | ImportTxt
+sep
+item &Exit | Exit
+menu &File
+item &Stop Download | StopDl
+item &Remove | RemoveItem
+item &Download Now | DownloadNow
+item R&edownload | Redownload
+menu &Downloads
+item &Pause All | PauseAll
+item &Stop All | StopAll
+sep
+item &Delete All Completed | DelCompleted
+sep
+item Find (Ctrl-F) | Find
+item Find Next (F3) | FindNext
+sep
+item S&cheduler | SchedulerDlg
+submenu Start &queue
+  dynamic "Start <queue>" QueueStartQ(q.id) per live queue
+submenu S&top queue
+  dynamic "Stop <queue>" QueueStopQ(q.id) per live queue
+sep
+submenu Speed &Limiter
+  item Turn o&n | LimOn
+  item Turn of&f | LimOff
+  sep
+  item S&ettings... | LimSettings
+item Download &limits... | LimitsDlg
+sep
+item &Options | Options
+menu &View
+item Hide &categories | HideCats
+submenu &Arrange files
+  item By &Order Of Addition | Sort(0)
+  item By &File Name | Sort(1)
+  item By &Size | Sort(2)
+  item By St&atus | Sort(3)
+  item By &Time Left | Sort(4)
+  item By Transfer &Rate | Sort(5)
+  item By &Last Try Date | Sort(6)
+  item By &Description | Sort(7)
+  item By Save &Path | Sort(8)
+  item By R&eferer | Sort(9)
+  item By Parent &Web Page | Sort(10)
+submenu &Toolbar
+  item &Customize... | ToolbarCust
+  sep
+  item &Large Buttons | TbLarge
+  item &Small Buttons | TbSmall
+  submenu Artwork
+    item Standard | TbSkin(0)
+    item Classic | TbSkin(1)
+    item Slate | TbSkin(2)
+    item High contrast | TbSkin(3)
+submenu &WDM tray icon
+  item &3D style | Tray3D
+  item &Classic style | TrayClassic
+  sep
+  item S&how | TrayShow
+  item Do&n't show | TrayHide
+submenu The&mes
+  item Light mode | Theme(Light)
+  item Dark mode | Theme(Dark)
+  item Follow system the&me | Theme(System)
+item Reduce mot&ion | ReduceMotion
+submenu &Language
+  item Deutsch | Language(German)
+  item English | Language(English)
+  item Español | Language(Spanish)
+  item Français | Language(French)
+  item Italiano | Language(Italian)
+  item Nederlands | Language(Dutch)
+  item Português (Brasil) | Language(BrazilianPortuguese)
+  item Русский | Language(Russian)
+  item 简体中文 | Language(ChineseSimplified)
+  item 繁體中文 | Language(ChineseTraditional)
+  item 日本語 | Language(Japanese)
+  item 한국어 | Language(Korean)
+  item Polski | Language(Polish)
+  item Türkçe | Language(Turkish)
+  item Tiếng Việt | Language(Vietnamese)
+  item ไทย | Language(Thai)
+  item Українська | Language(Ukrainian)
+  item Čeština | Language(Czech)
+  item Română | Language(Romanian)
+  item Magyar | Language(Hungarian)
+  item Ελληνικά | Language(Greek)
+  item Dansk | Language(Danish)
+  item Norsk | Language(Norwegian)
+  item Svenska | Language(Swedish)
+  item Suomi | Language(Finnish)
+  item Bahasa Indonesia | Language(Indonesian)
+  item हिन्दी | Language(Hindi)
+  item Bahasa Melayu | Language(Malay)
+  item Български | Language(Bulgarian)
+  item Srpski | Language(Serbian)
+  item Slovenčina | Language(Slovak)
+  item Português (Portugal) | Language(PortuguesePT)
+  item Bosanski | Language(Bosnian)
+  item Eesti | Language(Estonian)
+  item Монгол | Language(Mongolian)
+  item ქართული | Language(Georgian)
+item C&ustomize URL List... | Columns
+submenu Font
+  item Choose Font... | FontChoose
+  item Reset to default Font | FontReset
+menu &Help
+item H&elp contents | HelpContents
+item Download &tutorial | Tutorials
+item &Scheduler help | SchedulerHelp
+item Site &Grabber help | GrabberHelp
+item Tip of the &Day... | Tip
+sep
+item WDM &Home Page | ProjectPage
+item &Contact WDM Support | ContactSupport
+item &Support WDM on Ko-fi | HomePage
+item &GitHub Sponsors | Support
+sep
+item Check for &updates... | CheckUpdates
+item Media rule catalog... | MediaRuleCatalog
+sep
+item &About WDM | About

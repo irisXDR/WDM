@@ -1,0 +1,128 @@
+{
+  "extName": {
+    "message": "מודול שילוב WDM"
+  },
+  "extDesc": {
+    "message": "שילוב WDM - Web Download Manager בדפדפן: שולח הורדות ל-WDM, מוסיף פריטי תפריט וחלונית הורדה מעל נגני אינטרנט."
+  },
+  "actionTitle": {
+    "message": "WDM - Web Download Manager (לחצו כדי להפעיל או לכבות את השילוב)"
+  },
+  "actionDisabled": {
+    "message": "WDM - Web Download Manager [מושבת] (לחצו כדי להפעיל או לכבות את השילוב)"
+  },
+  "badgeDown": {
+    "message": "WDM אינו פועל — ההורדות נשארות בדפדפן"
+  },
+  "badgeOff": {
+    "message": "לכידת ההורדות של WDM מושהית"
+  },
+  "badgeNoHost": {
+    "message": "WDM אינו מופעל עבור דפדפן זה — סמנו אותו ב-Options → General"
+  },
+  "menuLink": {
+    "message": "הורדה באמצעות WDM"
+  },
+  "menuMedia": {
+    "message": "הורדה באמצעות WDM"
+  },
+  "menuVideo": {
+    "message": "הורדת סרטון זה באמצעות WDM"
+  },
+  "menuUnhide": {
+    "message": "הצגת לחצן הווידאו של WDM באתר זה"
+  },
+  "menuAll": {
+    "message": "הורדת כל הקישורים באמצעות WDM"
+  },
+  "menuSel": {
+    "message": "הורדת הקישורים שנבחרו באמצעות WDM"
+  },
+  "menuTransfer": {
+    "message": "העברת ההורדה ל-WDM"
+  },
+  "actMedia": {
+    "message": "מדיה שנמצאה בדף זה..."
+  },
+  "videoPill": {
+    "message": "הורדת סרטון זה"
+  },
+  "videoPillProtected": {
+    "message": "תוכן מוגן"
+  },
+  "videoPillErr": {
+    "message": "WDM אינו זמין"
+  },
+  "audioPill": {
+    "message": "הורדת שמע זה"
+  },
+  "selPanel": {
+    "message": "הורדת הקבצים שנבחרו באמצעות WDM"
+  },
+  "popAll": {
+    "message": "הורדת כל הקישורים"
+  },
+  "popOpen": {
+    "message": "פתיחת WDM"
+  },
+  "popCapture": {
+    "message": "לכידת הורדות הדפדפן"
+  },
+  "popNoMedia": {
+    "message": "לא נמצאו סרטונים בדף זה"
+  },
+  "popShowPill": {
+    "message": "הצגת לחצן הווידאו באתר זה"
+  },
+  "popDownload": {
+    "message": "הורדה"
+  },
+  "popOn": {
+    "message": "מחובר"
+  },
+  "popOff": {
+    "message": "אינו פועל"
+  },
+  "popNoHost": {
+    "message": "לא מופעל בדפדפן זה"
+  },
+  "popHostExit": {
+    "message": "הפעלת המארח נכשלה"
+  },
+  "popProtected": {
+    "message": "זרם זה מוגן (DRM) — WDM אינו יכול להוריד אותו."
+  },
+  "popDlFail": {
+    "message": "WDM לא קיבל את ההורדה"
+  },
+  "cannotContact": {
+    "message": "לא ניתן להתחבר ל-WDM. ודאו ש-Web Download Manager מותקן ופועל, ונסו שוב."
+  },
+  "cannotFindLinks": {
+    "message": "WDM לא מצא קישורים."
+  },
+  "welInstalled": {
+    "message": "תוסף הדפדפן של WDM הותקן. הורדות שתתחילו בדפדפן זה יועברו ל-WDM, וחלונית \"הורדת סרטון זה\" תופיע מעל נגני אינטרנט כאשר WDM ימצא משהו להורדה."
+  },
+  "welUpdated": {
+    "message": "תוסף הדפדפן של WDM עודכן. כרטיסיות פתוחות ממשיכות לפעול ללא טעינה מחדש."
+  },
+  "welMissing": {
+    "message": "התוסף אינו מצליח להתחבר ל-WDM. התקינו את WDM, סמנו דפדפן זה ב-Options → General של WDM (\"Capture downloads from the following browsers\") והפעילו מחדש את הדפדפן."
+  },
+  "welTipToolbar": {
+    "message": "לחצו על לחצן WDM בסרגל הכלים כדי לכבות או להפעיל את WDM בכרטיסייה הנוכחית; לחיצה ימנית מציגה אפשרויות נוספות."
+  },
+  "welTipKeys": {
+    "message": "החזיקו Alt בעת לחיצה על קישור כדי להשאיר את ההורדה לדפדפן, או Ins כדי לאלץ את WDM לקחת אותה (Options → General → Keys)."
+  },
+  "welTipMenus": {
+    "message": "לחצו לחיצה ימנית על קישור, על טקסט שנבחר או על דף כדי לראות את פריטי \"הורדה באמצעות WDM\"."
+  },
+  "welIncognito": {
+    "message": "כדי להשתמש ב-WDM בחלונות פרטיים, אפשרו את התוסף בחלונות פרטיים (גלישה בסתר / InPrivate) בדף התוספים של הדפדפן."
+  },
+  "welClose": {
+    "message": "סגירה"
+  }
+}

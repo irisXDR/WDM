@@ -1,0 +1,115 @@
+#  WDM - Web Download Manager, an open sourced
+#  multi platform Download Manager written in RUST
+#
+#  Copyright (C) 2026-present irisXDR <https://github.com/irisXDR>
+#
+#  This file is part of WDM.
+#
+#  WDM is free software: you can redistribute it and/or modify
+#  it under the terms of the GNU Affero General Public License v3.0 as published
+#  by the Free Software Foundation, either version 3 of the License, or
+#  (at your option) any later version.
+#
+#  WDM is distributed in the hope that it will be useful,
+#  but WITHOUT ANY WARRANTY; without even the implied warranty of
+#  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+#  GNU Affero General Public License v3.0 for more details.
+#
+#  WDM is inspired from IDM
+#
+#  You should have received a copy of the GNU Affero General Public License v3.0
+#  along with WDM.  If not, see <http://www.gnu.org/licenses/>.
+
+[package]
+name = "wdm"
+version = "0.9.0"
+edition = "2021"
+description = "WDM - Web Download Manager. A multi-connection download manager in the classic desktop tradition."
+license = "AGPL-3.0-or-later"
+build = "build.rs"
+
+# The library carries the portable core (engine/model/store/util); the bin is
+# the frozen Windows-native reference shell. Every desktop OS runs crates/wdm-ui.
+[lib]
+name = "wdm"
+path = "src/lib.rs"
+
+[workspace]
+members = ["crates/wdm-mcp", "crates/wdm-ui"]
+
+[features]
+# Test doubles (MemPersist/RecordingPlatform in appcore::types) usable by
+# downstream crates' tests — wdm-ui enables it in dev-dependencies.
+testing = []
+
+[dependencies]
+aes = "0.8"
+blowfish = "0.9"
+cbc = "0.1"
+crypto-bigint = { version = "0.7", default-features = false }
+rc4 = "0.1"
+brotli-decompressor = "5"
+flate2 = "1"
+tempfile = "3"
+notify-rust = "=4.18.2"
+ureq = { version = "2.12", features = ["cookies", "socks-proxy"] }
+# TLS roots: the bundled Mozilla list plus the OS certificate store
+# (company proxies that inspect HTTPS install their root there) — the
+# same rustls/ring build ureq uses.
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+ring = "0.17"
+rustls-native-certs = "0.8"
+webpki-roots = "0.26"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+semver = "1"
+rml_rtmp = "0.8"
+uuid = { version = "1", features = ["v4"] }
+roxmltree = "0.20"
+dirs = "5"
+url = "2"
+md5 = "0.8.1"
+sha1 = "0.11.0"
+sha2 = "0.11.1"
+subtle = "2.6"
+chacha20poly1305 = "0.10"
+# QuickJS, compiled in: runs YouTube's player script for the signature
+# and `n` challenges (src/youtube.rs) — no external tools.
+rquickjs = "0.14"
+
+[target.'cfg(windows)'.dependencies]
+socket2 = "0.6"
+winapi = { version = "0.3", features = [
+    "winuser", "shellapi", "synchapi", "winbase", "errhandlingapi",
+    "processthreadsapi", "handleapi", "libloaderapi", "wingdi",
+    "winreg", "combaseapi", "objidl", "winnt", "minwindef", "wincon",
+    "commctrl", "shlobj", "namedpipeapi", "shellscalingapi", "impl-default", "impl-debug",
+    "dwmapi",
+    "timezoneapi", "sysinfoapi", "minwinbase", "commdlg", "uxtheme",
+    "oleidl", "ole2", "unknwnbase", "wtypes", "guiddef", "tlhelp32",
+    "sddl", "dpapi", "wincrypt", "ntsecapi", "winhttp",
+] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+security-framework = "3"
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSAppearance", "NSApplication", "NSResponder"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray"] }
+
+[target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
+ashpd = { version = "0.11", default-features = false, features = ["async-std"] }
+futures-lite = "2"
+pollster = "0.4"
+
+[target.'cfg(target_os = "freebsd")'.dependencies]
+# rquickjs-sys ships no prebuilt bindings for FreeBSD — generate them
+# with bindgen there only, so Windows/Linux/macOS keep the fast path.
+rquickjs = { version = "0.14", features = ["bindgen"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2.191"
+
+[profile.release]
+opt-level = 2
+lto = "thin"
+panic = "unwind"

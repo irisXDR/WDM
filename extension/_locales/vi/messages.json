@@ -1,0 +1,128 @@
+{
+  "extName": {
+    "message": "Mô-đun tích hợp WDM"
+  },
+  "extDesc": {
+    "message": "Tích hợp WDM - Web Download Manager vào trình duyệt: chuyển tải xuống sang WDM, thêm mục menu và bảng tải xuống trên trình phát web."
+  },
+  "actionTitle": {
+    "message": "WDM - Web Download Manager (nhấp để bật/tắt tích hợp)"
+  },
+  "actionDisabled": {
+    "message": "WDM - Web Download Manager [ĐÃ TẮT] (nhấp để bật/tắt tích hợp)"
+  },
+  "badgeDown": {
+    "message": "WDM không chạy — các tải xuống vẫn ở trong trình duyệt"
+  },
+  "badgeOff": {
+    "message": "WDM đã tạm dừng bắt tải xuống"
+  },
+  "badgeNoHost": {
+    "message": "WDM chưa được bật cho trình duyệt này — hãy đánh dấu nó trong Options → General"
+  },
+  "menuLink": {
+    "message": "Tải xuống bằng WDM"
+  },
+  "menuMedia": {
+    "message": "Tải xuống bằng WDM"
+  },
+  "menuVideo": {
+    "message": "Tải video này bằng WDM"
+  },
+  "menuUnhide": {
+    "message": "Hiện nút video của WDM trên trang này"
+  },
+  "menuAll": {
+    "message": "Tải tất cả liên kết bằng WDM"
+  },
+  "menuSel": {
+    "message": "Tải các liên kết đã chọn bằng WDM"
+  },
+  "menuTransfer": {
+    "message": "Chuyển tải xuống sang WDM"
+  },
+  "actMedia": {
+    "message": "Nội dung đa phương tiện trên trang này..."
+  },
+  "videoPill": {
+    "message": "Tải video này"
+  },
+  "videoPillProtected": {
+    "message": "Nội dung được bảo vệ"
+  },
+  "videoPillErr": {
+    "message": "Không kết nối được WDM"
+  },
+  "audioPill": {
+    "message": "Tải âm thanh này"
+  },
+  "selPanel": {
+    "message": "Tải (các) tệp đã chọn bằng WDM"
+  },
+  "popAll": {
+    "message": "Tải tất cả liên kết"
+  },
+  "popOpen": {
+    "message": "Mở WDM"
+  },
+  "popCapture": {
+    "message": "Bắt các tải xuống của trình duyệt"
+  },
+  "popNoMedia": {
+    "message": "Không tìm thấy video nào trên trang này"
+  },
+  "popShowPill": {
+    "message": "Hiện nút video trên trang này"
+  },
+  "popDownload": {
+    "message": "Tải xuống"
+  },
+  "popOn": {
+    "message": "đã kết nối"
+  },
+  "popOff": {
+    "message": "không chạy"
+  },
+  "popNoHost": {
+    "message": "chưa bật trong trình duyệt này"
+  },
+  "popHostExit": {
+    "message": "không khởi động được trình trợ giúp"
+  },
+  "popProtected": {
+    "message": "Luồng này được bảo vệ (DRM) — WDM không thể tải xuống."
+  },
+  "popDlFail": {
+    "message": "WDM không chấp nhận tải xuống"
+  },
+  "cannotContact": {
+    "message": "Không kết nối được WDM. Hãy đảm bảo Web Download Manager đã được cài đặt và đang chạy, rồi thử lại."
+  },
+  "cannotFindLinks": {
+    "message": "WDM không tìm thấy liên kết nào."
+  },
+  "welInstalled": {
+    "message": "Tiện ích WDM đã được cài đặt. Các tải xuống bạn bắt đầu trong trình duyệt này sẽ được chuyển sang WDM, và bảng “Tải video này” sẽ xuất hiện trên trình phát web khi WDM tìm thấy nội dung để tải."
+  },
+  "welUpdated": {
+    "message": "Tiện ích WDM đã được cập nhật. Các thẻ đang mở vẫn hoạt động mà không cần tải lại."
+  },
+  "welMissing": {
+    "message": "Tiện ích không kết nối được WDM. Hãy cài đặt WDM, đánh dấu trình duyệt này trong Options → General của WDM (“Capture downloads from the following browsers”) rồi khởi động lại trình duyệt."
+  },
+  "welTipToolbar": {
+    "message": "Nhấp nút WDM trên thanh công cụ để tắt hoặc bật WDM cho thẻ hiện tại; nhấp chuột phải để xem thêm."
+  },
+  "welTipKeys": {
+    "message": "Giữ Alt khi nhấp vào liên kết để trình duyệt tự tải, hoặc giữ Ins để buộc WDM nhận tải xuống (Options → General → Keys)."
+  },
+  "welTipMenus": {
+    "message": "Nhấp chuột phải vào liên kết, vùng chọn hoặc trang để thấy các mục “Tải xuống bằng WDM”."
+  },
+  "welIncognito": {
+    "message": "Để dùng WDM trong cửa sổ riêng tư, hãy cho phép tiện ích này trong cửa sổ riêng tư (ẩn danh / InPrivate) trên trang tiện ích của trình duyệt."
+  },
+  "welClose": {
+    "message": "Đóng"
+  }
+}

@@ -1,0 +1,128 @@
+{
+  "extName": {
+    "message": "WDM Entegrasyon Modülü"
+  },
+  "extDesc": {
+    "message": "WDM - Web Download Manager tarayıcı entegrasyonu: indirmeleri WDM'ye gönderir, menü öğeleri ve oynatıcılarda indirme paneli ekler."
+  },
+  "actionTitle": {
+    "message": "WDM - Web Download Manager (entegrasyonu açmak/kapatmak için tıklayın)"
+  },
+  "actionDisabled": {
+    "message": "WDM - Web Download Manager [DEVRE DIŞI] (entegrasyonu açmak/kapatmak için tıklayın)"
+  },
+  "badgeDown": {
+    "message": "WDM çalışmıyor — indirmeler tarayıcıda kalır"
+  },
+  "badgeOff": {
+    "message": "WDM yakalaması duraklatıldı"
+  },
+  "badgeNoHost": {
+    "message": "WDM bu tarayıcı için etkin değil — Options → General bölümünde işaretleyin"
+  },
+  "menuLink": {
+    "message": "WDM ile indir"
+  },
+  "menuMedia": {
+    "message": "WDM ile indir"
+  },
+  "menuVideo": {
+    "message": "Bu videoyu WDM ile indir"
+  },
+  "menuUnhide": {
+    "message": "Bu sitede WDM video düğmesini göster"
+  },
+  "menuAll": {
+    "message": "Tüm bağlantıları WDM ile indir"
+  },
+  "menuSel": {
+    "message": "Seçili bağlantıları WDM ile indir"
+  },
+  "menuTransfer": {
+    "message": "İndirmeyi WDM'ye aktar"
+  },
+  "actMedia": {
+    "message": "Bu sayfada bulunan medya..."
+  },
+  "videoPill": {
+    "message": "Bu videoyu indir"
+  },
+  "videoPillProtected": {
+    "message": "Korumalı içerik"
+  },
+  "videoPillErr": {
+    "message": "WDM'ye ulaşılamıyor"
+  },
+  "audioPill": {
+    "message": "Bu sesi indir"
+  },
+  "selPanel": {
+    "message": "Seçili dosyaları WDM ile indir"
+  },
+  "popAll": {
+    "message": "Tüm bağlantıları indir"
+  },
+  "popOpen": {
+    "message": "WDM'yi aç"
+  },
+  "popCapture": {
+    "message": "Tarayıcı indirmelerini yakala"
+  },
+  "popNoMedia": {
+    "message": "Bu sayfada video bulunamadı"
+  },
+  "popShowPill": {
+    "message": "Bu sitede video düğmesini göster"
+  },
+  "popDownload": {
+    "message": "İndir"
+  },
+  "popOn": {
+    "message": "bağlı"
+  },
+  "popOff": {
+    "message": "çalışmıyor"
+  },
+  "popNoHost": {
+    "message": "bu tarayıcıda etkin değil"
+  },
+  "popHostExit": {
+    "message": "yardımcı uygulama başlatılamadı"
+  },
+  "popProtected": {
+    "message": "Bu akış korumalı (DRM) — WDM bunu indiremez."
+  },
+  "popDlFail": {
+    "message": "WDM indirmeyi kabul etmedi"
+  },
+  "cannotContact": {
+    "message": "WDM'ye ulaşılamadı. Web Download Manager'ın kurulu ve çalışır durumda olduğundan emin olup yeniden deneyin."
+  },
+  "cannotFindLinks": {
+    "message": "WDM hiç bağlantı bulamadı."
+  },
+  "welInstalled": {
+    "message": "WDM tarayıcı uzantısı kuruldu. Bu tarayıcıda başlattığınız indirmeler WDM'ye gider ve WDM indirilecek bir şey bulduğunda web oynatıcılarının üzerinde “Bu videoyu indir” paneli görünür."
+  },
+  "welUpdated": {
+    "message": "WDM tarayıcı uzantısı güncellendi. Açık sekmeler yeniden yüklemeden çalışmaya devam eder."
+  },
+  "welMissing": {
+    "message": "Uzantı WDM'ye ulaşamıyor. WDM'yi kurun, ardından WDM'de Options → General bölümünde bu tarayıcıyı işaretleyin (“Capture downloads from the following browsers”) ve tarayıcıyı yeniden başlatın."
+  },
+  "welTipToolbar": {
+    "message": "Geçerli sekmede WDM'yi kapatmak veya açmak için araç çubuğundaki WDM düğmesine tıklayın; daha fazlası için sağ tıklayın."
+  },
+  "welTipKeys": {
+    "message": "İndirmeyi tarayıcıya bırakmak için bir bağlantıya tıklarken Alt tuşunu, WDM'nin almasını zorlamak için Ins tuşunu basılı tutun (Options → General → Keys)."
+  },
+  "welTipMenus": {
+    "message": "“WDM ile indir” öğeleri için bir bağlantıya, seçime veya sayfaya sağ tıklayın."
+  },
+  "welIncognito": {
+    "message": "WDM'yi gizli pencerelerde kullanmak için tarayıcının uzantılar sayfasında bu uzantıya gizli pencerelerde (Gizli / InPrivate) izin verin."
+  },
+  "welClose": {
+    "message": "Kapat"
+  }
+}

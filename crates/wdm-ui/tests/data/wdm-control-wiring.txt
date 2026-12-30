@@ -1,0 +1,293 @@
+dialog_id	dialog_caption	kind	control_id	style	status
+100	About Web Download Manager	Push	1161	0x50010000	wired
+100	About Web Download Manager	Push	1185	0x50010000	wired
+100	About Web Download Manager	DefPush	1079	0x50010001	wired
+103	Download progress	Push	1178	0x50010000	wired
+103	Download progress	Push	1158	0x50010000	wired
+103	Download progress	Push	2	0x50010000	wired
+103	Download progress	LvReport	1177	0x50010011	wired
+391	WDM	DefPush	1163	0x50010001	wired
+391	WDM	Push	1202	0x50010000	wired
+105	Tip of the Day	Push	1003	0x50030000	wired
+105	Tip of the Day	DefPush	1079	0x50030001	wired
+130	Download File Info	DefPush	1006	0x50010001	wired
+130	Download File Info	Push	1004	0x50010000	wired
+130	Download File Info	Push	2	0x50010000	wired
+130	Download File Info	EditPass	1007	0x50810880	wired
+130	Download File Info	ComboList	1209	0x50210003	wired
+130	Download File Info	Push	1697	0x50010000	wired
+130	Download File Info	ComboEdit	1008	0x50210142	wired
+130	Download File Info	Push	1608	0x50010000	wired
+130	Download File Info	EditPass	1815	0x50810880	wired
+130	Download File Info	EditMulti	1009	0x50810084	wired
+130	Download File Info	Push	1173	0x50010000	wired
+137	Archive contents	LvReport	1393	0x50810049	wired
+137	Archive contents	DefPush	1	0x50010001	wired
+135	File Properties	EditPass	1096	0x50810880	wired
+135	File Properties	Push	1082	0x50010000	wired
+135	File Properties	EditRead	1097	0x50810080	wired
+135	File Properties	EditRead	1099	0x50810080	wired
+135	File Properties	EditRead	1569	0x50810080	wired
+135	File Properties	EditRead	1033	0x50810080	wired
+135	File Properties	EditRead	1041	0x508100a0	wired
+135	File Properties	Push	1164	0x50010000	wired
+135	File Properties	DefPush	1092	0x50010001	wired
+139	General	AutoCheck	1056	0x50010003	wired
+139	General	AutoCheck	1061	0x50010003	wired
+139	General	LvReport	1351	0x50814011	wired
+139	General	Push	1633	0x50010000	wired
+139	General	Push	1866	0x50010000	wired
+140	Proxy / Socks	Push	1863	0x50010000	wired
+140	Proxy / Socks	AutoRadio	1826	0x50020009	wired
+140	Proxy / Socks	AutoRadio	1825	0x50000009	wired
+140	Proxy / Socks	AutoRadio	1823	0x50000009	wired
+140	Proxy / Socks	EditRead	1103	0x50810080	wired
+140	Proxy / Socks	EditRead	1104	0x50810080	wired
+140	Proxy / Socks	EditRead	1105	0x50810080	wired
+140	Proxy / Socks	EditRead	1106	0x508100a0	wired
+140	Proxy / Socks	AutoCheck	1782	0x50010003	wired
+140	Proxy / Socks	AutoCheck	1783	0x50010003	wired
+140	Proxy / Socks	Push	1777	0x50010000	wired
+140	Proxy / Socks	EditMulti	1376	0x50a10004	wired
+141	Connection	Push	1344	0x50010000	wired
+141	Connection	LvReport	1023	0x5081000d	wired
+141	Connection	Push	1345	0x58010000	disabled_but_enabled_at_runtime
+141	Connection	Push	1346	0x58010000	disabled_but_enabled_at_runtime
+141	Connection	ComboList	1206	0x50010003	wired
+143	Save to	Push	1344	0x50010000	wired
+143	Save to	Push	1346	0x50010000	wired
+143	Save to	ComboList	1282	0x50210003	wired
+143	Save to	EditMulti	1038	0x50810884	wired
+143	Save to	EditPass	1032	0x50810880	wired
+143	Save to	Push	1049	0x50010000	wired
+143	Save to	AutoCheck	1795	0x50010003	wired
+143	Save to	EditPass	1217	0x50810880	wired
+143	Save to	Push	1054	0x50010000	wired
+143	Save to	AutoCheck	1796	0x50010003	wired
+145	Sites Logins	LvReport	1024	0x50810015	wired
+145	Sites Logins	Push	1087	0x50010000	wired
+145	Sites Logins	Push	1196	0x50010000	wired
+145	Sites Logins	Push	1050	0x50010000	wired
+146	Site login	ComboEdit	1205	0x50010002	wired
+146	Site login	EditRead	1034	0x50810080	wired
+146	Site login	EditRead	1042	0x50810080	wired
+146	Site login	EditRead	1072	0x508100a0	wired
+146	Site login	DefPush	1	0x50010001	wired
+146	Site login	Push	2	0x50010000	wired
+147	Dialog	Push	1163	0x50010000	wired
+147	Dialog	Push	1088	0x50010000	wired
+147	Dialog	Push	1202	0x50010000	wired
+147	Dialog	Push	1051	0x50010000	wired
+148	Enter new address to download	ComboEdit	1007	0x50210142	wired
+148	Enter new address to download	AutoCheck	1182	0x50010003	wired
+148	Enter new address to download	EditRead	1033	0x58810080	DISABLED_NEVER_ENABLED
+148	Enter new address to download	EditRead	1041	0x588100a0	DISABLED_NEVER_ENABLED
+148	Enter new address to download	DefPush	1022	0x50010001	wired
+148	Enter new address to download	Push	1080	0x50010000	wired
+191	Export download list	AutoRadio	1259	0x50020009	wired
+191	Export download list	AutoRadio	1260	0x50000009	wired
+191	Export download list	AutoRadio	1261	0x50000009	wired
+191	Export download list	DefPush	1	0x50010001	wired
+191	Export download list	Push	2	0x50010000	wired
+195	Sounds	LvReport	1028	0x50810005	wired
+195	Sounds	Push	1172	0x50010000	wired
+195	Sounds	Push	1092	0x50010000	wired
+195	Sounds	Push	1091	0x50010000	wired
+204	WDM categories	EditRead	1075	0x50810080	wired
+204	WDM categories	EditMulti	1038	0x50810084	wired
+204	WDM categories	AutoCheck	1790	0x50010003	wired
+204	WDM categories	EditRead	1792	0x50810080	wired
+204	WDM categories	EditRead	1047	0x50810480	wired
+204	WDM categories	AutoCheck	1239	0x50010003	wired
+204	WDM categories	Push	1174	0x50010000	wired
+204	WDM categories	DefPush	1	0x50010001	wired
+204	WDM categories	Push	2	0x50010000	wired
+204	WDM categories	Push	1836	0x50010000	wired
+209	Columns	LvReport	1023	0x5081400d	wired
+209	Columns	Push	1053	0x50010000	wired
+209	Columns	EditRead	1031	0x50810080	wired
+209	Columns	DefPush	1	0x50010001	wired
+209	Columns	Push	2	0x50010000	wired
+226	Max. connections number for a server	ComboList	1204	0x50210003	wired
+226	Max. connections number for a server	EditRead	1031	0x50810080	wired
+226	Max. connections number for a server	ComboList	1349	0x50210003	wired
+226	Max. connections number for a server	DefPush	1	0x50010001	wired
+226	Max. connections number for a server	Push	2	0x50010000	wired
+228	Download All Links with WDM	LvReport	1392	0x50810049	wired
+228	Download All Links with WDM	ComboList	1213	0x50210003	wired
+228	Download All Links with WDM	Push	1353	0x50010000	wired
+228	Download All Links with WDM	Push	1354	0x50010000	wired
+228	Download All Links with WDM	AutoCheck	1055	0x50010003	wired
+228	Download All Links with WDM	AutoCheck	1385	0x50010003	wired
+228	Download All Links with WDM	DefPush	1	0x50010001	wired
+228	Download All Links with WDM	Push	2	0x50010000	wired
+241	WDM Site Grabber	Tree	1431	0x50810023	wired
+241	WDM Site Grabber	LvReport	1023	0x50811049	wired
+241	WDM Site Grabber	Push	1429	0x50010000	wired
+241	WDM Site Grabber	Push	1430	0x58010000	DISABLED_NEVER_ENABLED
+241	WDM Site Grabber	Push	1079	0x50010000	wired
+279	Connecting to the site	ComboEdit	1532	0x50210142	wired
+279	Connecting to the site	EditRead	1533	0x508100a0	wired
+279	Connecting to the site	AutoCheck	1534	0x50010003	wired
+279	Connecting to the site	DefPush	1	0x50010001	wired
+279	Connecting to the site	Push	2	0x50010000	wired
+280	Batch download	ComboEdit	1007	0x50210142	wired
+280	Batch download	AutoRadio	1540	0x50020009	wired
+280	Batch download	AutoRadio	1541	0x50000009	wired
+280	Batch download	Edit	1542	0x50812000	wired
+280	Batch download	Spin	1543	0x500000b6	wired
+280	Batch download	Edit	1040	0x50812000	wired
+280	Batch download	Spin	1544	0x500000b6	wired
+280	Batch download	Edit	1070	0x50812000	wired
+280	Batch download	Spin	1545	0x50000036	wired
+280	Batch download	AutoCheck	1182	0x50010003	wired
+280	Batch download	EditRead	1033	0x58810080	DISABLED_NEVER_ENABLED
+280	Batch download	EditRead	1041	0x588100a0	DISABLED_NEVER_ENABLED
+280	Batch download	DefPush	1	0x50010001	wired
+280	Batch download	Push	2	0x50010000	wired
+280	Batch download	EditRead	1546	0x50810080	UNREFERENCED
+280	Batch download	EditRead	1210	0x50810080	UNREFERENCED
+286	Download complete	Push	1164	0x50010000	wired
+286	Download complete	Push	1639	0x50010000	wired
+286	Download complete	Push	1606	0x50010000	wired
+286	Download complete	Push	1079	0x50010000	wired
+286	Download complete	AutoCheck	1607	0x50010003	wired
+286	Download complete	EditPass	1603	0x50810880	wired
+286	Download complete	EditPass	1040	0x50810c80	wired
+291	Downloads	Push	1688	0x50010000	wired
+291	Downloads	AutoCheck	1059	0x50010003	wired
+291	Downloads	AutoCheck	1862	0x50010003	wired
+291	Downloads	AutoCheck	1236	0x50010003	wired
+291	Downloads	AutoCheck	1738	0x50010003	wired
+291	Downloads	AutoCheck	1615	0x50010003	wired
+291	Downloads	AutoCheck	1867	0x50010003	wired
+291	Downloads	ComboList	1443	0x50210043	wired
+291	Downloads	EditRead	1840	0x50810080	wired
+291	Downloads	Push	1841	0x50010000	wired
+294	File types	EditMulti	1071	0x50a3000c	wired
+294	File types	Push	1077	0x50010000	wired
+294	File types	EditMulti	1031	0x50a10004	wired
+294	File types	Push	1629	0x50010000	wired
+294	File types	Push	1656	0x50010000	wired
+298	Duplicate download link	EditPass	1640	0x50810880	wired
+298	Duplicate download link	AutoRadio	1642	0x50020009	wired
+298	Duplicate download link	AutoRadio	1643	0x50000009	wired
+298	Duplicate download link	AutoRadio	1644	0x50002009	wired
+298	Duplicate download link	DefPush	1	0x50010001	wired
+298	Duplicate download link	Push	2	0x50010000	wired
+298	Duplicate download link	AutoCheck	1645	0x50012003	wired
+303	The list of address exceptions	LvReport	1657	0x50814011	wired
+303	The list of address exceptions	Push	1423	0x50010000	wired
+303	The list of address exceptions	Push	1425	0x50010000	wired
+303	The list of address exceptions	DefPush	1	0x50010001	wired
+306	Schedule	AutoRadio	1679	0x50020009	wired
+306	Schedule	AutoRadio	1584	0x50000009	wired
+306	Schedule	AutoCheck	1218	0x50010003	wired
+306	Schedule	DateTime	1216	0x58010029	DISABLED_NEVER_ENABLED
+306	Schedule	AutoCheck	1595	0x50010003	wired
+306	Schedule	EditRead	1596	0x50812080	wired
+306	Schedule	EditRead	1040	0x50812080	wired
+306	Schedule	AutoCheck	1062	0x58010003	DISABLED_NEVER_ENABLED
+306	Schedule	AutoCheck	1057	0x58010003	DISABLED_NEVER_ENABLED
+306	Schedule	AutoCheck	1066	0x58010003	DISABLED_NEVER_ENABLED
+306	Schedule	AutoCheck	1069	0x58010003	DISABLED_NEVER_ENABLED
+306	Schedule	AutoCheck	1222	0x58010003	DISABLED_NEVER_ENABLED
+306	Schedule	AutoCheck	1223	0x58010003	DISABLED_NEVER_ENABLED
+306	Schedule	AutoCheck	1224	0x58010003	DISABLED_NEVER_ENABLED
+306	Schedule	AutoCheck	1225	0x50010003	wired
+306	Schedule	DateTime	1226	0x58010029	DISABLED_NEVER_ENABLED
+306	Schedule	AutoCheck	1680	0x50010003	wired
+306	Schedule	EditRead	1681	0x58812080	DISABLED_NEVER_ENABLED
+306	Schedule	AutoCheck	1590	0x50010003	wired
+306	Schedule	EditRead	1591	0x58810080	DISABLED_NEVER_ENABLED
+306	Schedule	Push	1592	0x58010000	DISABLED_NEVER_ENABLED
+306	Schedule	AutoCheck	1227	0x50010003	wired
+306	Schedule	AutoCheck	1271	0x50010003	wired
+306	Schedule	AutoCheck	1228	0x50010003	wired
+306	Schedule	AutoCheck	1235	0x58010003	DISABLED_NEVER_ENABLED
+306	Schedule	AutoCheck	1729	0x50010003	wired
+306	Schedule	ComboList	1443	0x58210003	DISABLED_NEVER_ENABLED
+307	Files in the queue	Edit	1036	0x50812000	wired
+307	Files in the queue	Spin	1214	0x50000036	wired
+307	Files in the queue	LvReport	1025	0x50810009	wired
+307	Files in the queue	Push	1229	0x50010000	wired
+307	Files in the queue	Push	1230	0x50010000	wired
+307	Files in the queue	Push	1231	0x50010000	wired
+308	Scheduler	Push	1675	0x50010000	wired
+308	Scheduler	Push	1678	0x50010000	wired
+308	Scheduler	Push	1232	0x50010000	wired
+308	Scheduler	Push	1233	0x50010000	wired
+308	Scheduler	Push	1171	0x50010000	wired
+308	Scheduler	Push	1089	0x58010000	DISABLED_NEVER_ENABLED
+308	Scheduler	DefPush	1079	0x50010001	wired
+308	Scheduler	Tree	1682	0x50810020	wired
+310	Enter queue name	EditRead	1660	0x50810080	wired
+310	Enter queue name	DefPush	1	0x50010001	wired
+310	Enter queue name	Push	2	0x50010000	wired
+332	WDM Queues	DefPush	1	0x50010001	wired
+337	Speed Limiter settings	DefPush	1	0x50010001	wired
+337	Speed Limiter settings	Push	2	0x50010000	wired
+337	Speed Limiter settings	EditRead	1660	0x50812082	wired
+337	Speed Limiter settings	AutoCheck	1704	0x50010003	wired
+194	Download limits	AutoCheck	1254	0x50010003	wired
+194	Download limits	EditRead	1046	0x508100a0	wired
+194	Download limits	ComboList	1074	0x50010003	wired
+194	Download limits	Push	1256	0x50010000	wired
+194	Download limits	DefPush	1	0x50010001	wired
+194	Download limits	Push	2	0x50010000	wired
+338	Confirm deletion of downloads	AutoCheck	1713	0x50012003	wired
+338	Confirm deletion of downloads	DefPush	1163	0x50010001	wired
+338	Confirm deletion of downloads	Push	1202	0x50010000	wired
+338	Confirm deletion of downloads	AutoCheck	1654	0x50010003	wired
+345		DefPush	1	0x50010001	wired
+345		ComboList	1443	0x50210003	wired
+345		AutoCheck	1736	0x50010003	wired
+345		AutoCheck	1737	0x50010003	wired
+345		Push	1740	0x50010000	wired
+364	Options on completion	AutoCheck	1236	0x50010003	wired
+364	Options on completion	AutoCheck	1227	0x50010003	wired
+364	Options on completion	AutoCheck	1271	0x50010003	wired
+364	Options on completion	AutoCheck	1228	0x50010003	wired
+364	Options on completion	ComboList	1443	0x58210003	DISABLED_NEVER_ENABLED
+364	Options on completion	AutoCheck	1235	0x58010003	DISABLED_NEVER_ENABLED
+364	Options on completion	Push	1772	0x50010000	wired
+365	Speed Limiter	AutoCheck	1707	0x50010003	wired
+365	Speed Limiter	EditRead	1764	0x58812082	DISABLED_NEVER_ENABLED
+365	Speed Limiter	Push	1772	0x50010000	wired
+367	Customize download progress dialog	DefPush	1	0x50010001	wired
+367	Customize download progress dialog	Push	2	0x50010000	wired
+367	Customize download progress dialog	ComboList	1207	0x50010003	wired
+369	Advanced proxy settings	AutoCheck	1102	0x50010003	wired
+369	Advanced proxy settings	EditRead	1103	0x50810080	wired
+369	Advanced proxy settings	EditRead	1104	0x50810080	wired
+369	Advanced proxy settings	EditRead	1105	0x50810080	wired
+369	Advanced proxy settings	EditRead	1106	0x508100a0	wired
+369	Advanced proxy settings	AutoCheck	1118	0x50010003	wired
+369	Advanced proxy settings	EditRead	1119	0x50810080	wired
+369	Advanced proxy settings	EditRead	1121	0x50810080	wired
+369	Advanced proxy settings	EditRead	1130	0x50810080	wired
+369	Advanced proxy settings	EditRead	1131	0x508100a0	wired
+369	Advanced proxy settings	AutoCheck	1779	0x50010003	wired
+369	Advanced proxy settings	EditRead	1803	0x50810080	wired
+369	Advanced proxy settings	EditRead	1804	0x50810080	wired
+369	Advanced proxy settings	EditRead	1805	0x50810080	wired
+369	Advanced proxy settings	EditRead	1806	0x508100a0	wired
+369	Advanced proxy settings	AutoRadio	1781	0x50020009	wired
+369	Advanced proxy settings	AutoRadio	1780	0x50000009	wired
+369	Advanced proxy settings	Push	1863	0x50010000	wired
+369	Advanced proxy settings	DefPush	1	0x50010001	wired
+369	Advanced proxy settings	Push	2	0x50010000	wired
+494	Virus checking	DefPush	1	0x50010001	wired
+494	Virus checking	Push	2	0x50010000	wired
+494	Virus checking	AutoCheck	1700	0x50010003	wired
+494	Virus checking	EditRead	1044	0x50810080	wired
+494	Virus checking	Push	1165	0x50010000	wired
+494	Virus checking	EditRead	1073	0x50810080	wired
+506	Find file	EditRead	1808	0x50810080	wired
+506	Find file	AutoCheck	1861	0x50010003	wired
+506	Find file	AutoCheck	1858	0x50010003	wired
+506	Find file	AutoCheck	1859	0x50012403	wired
+506	Find file	AutoCheck	1811	0x50010003	wired
+506	Find file	AutoCheck	1812	0x50010003	wired
+506	Find file	DefPush	1673	0x50010001	wired
+506	Find file	Push	2	0x50010000	wired

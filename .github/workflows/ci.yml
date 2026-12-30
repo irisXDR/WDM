@@ -1,0 +1,87 @@
+#  WDM - Web Download Manager, an open sourced
+#  multi platform Download Manager written in RUST
+#
+#  Copyright (C) 2026-present irisXDR <https://github.com/irisXDR>
+#
+#  This file is part of WDM.
+#
+#  WDM is free software: you can redistribute it and/or modify
+#  it under the terms of the GNU Affero General Public License v3.0 as published
+#  by the Free Software Foundation, either version 3 of the License, or
+#  (at your option) any later version.
+#
+#  WDM is distributed in the hope that it will be useful,
+#  but WITHOUT ANY WARRANTY; without even the implied warranty of
+#  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+#  GNU Affero General Public License v3.0 for more details.
+#
+#  WDM is inspired from IDM
+#
+#  You should have received a copy of the GNU Affero General Public License v3.0
+#  along with WDM.  If not, see <http://www.gnu.org/licenses/>.
+
+name: CI
+
+on:
+  push:
+    branches: [master]
+    paths-ignore:
+      - "**.md"
+      - "dist/**"
+  pull_request:
+    paths-ignore:
+      - "**.md"
+      - "dist/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - name: Verify browser extension package
+        if: runner.os == 'Linux'
+        run: |
+          python3 tools/test_pack_crx.py
+          node --test tools/test_browser_capture.cjs
+      - name: Verify release installer script
+        if: runner.os == 'Linux'
+        run: bash tools/test_install.sh
+      - name: Linux system deps
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxcb1-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev libegl1-mesa-dev libgl1-mesa-dev libwayland-dev libssl-dev pkg-config
+      - name: Build
+        run: cargo build --workspace --locked
+      - name: Test
+        run: cargo test --workspace --locked
+
+  # Standard macOS CI runs once the repository is public.
+  test-macos:
+    if: github.event.repository.private == false
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - name: Build
+        run: cargo build --workspace --locked
+      - name: Test
+        run: cargo test --workspace --locked

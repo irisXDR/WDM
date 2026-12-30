@@ -1,0 +1,24 @@
+/target/
+/dist/
+
+# Local captures and timing logs
+/*.bmp
+/res/cats.bmp
+/res/toolbar.bmp
+/crop_*.png
+/tree.png
+/wdm_scr.png
+/wdm_shot.png
+/run.log
+/_shot_*
+/wdm_sched*
+/sched_live*
+/dfi_test*
+/.arena/
+__pycache__/
+.ruff_cache/
+
+# Extension signing material
+*.pem
+/assets/ext_*.der
+/.devin/

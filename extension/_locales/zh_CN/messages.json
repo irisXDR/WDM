@@ -1,0 +1,128 @@
+{
+  "extName": {
+    "message": "WDM 集成模块"
+  },
+  "extDesc": {
+    "message": "WDM - Web Download Manager 浏览器集成：将下载交给 WDM，添加菜单项，并在网页播放器上显示下载面板。"
+  },
+  "actionTitle": {
+    "message": "WDM - Web Download Manager（单击以开启/关闭集成）"
+  },
+  "actionDisabled": {
+    "message": "WDM - Web Download Manager [已禁用]（单击以开启/关闭集成）"
+  },
+  "badgeDown": {
+    "message": "WDM 未运行 — 下载将保留在浏览器中"
+  },
+  "badgeOff": {
+    "message": "WDM 下载捕获已暂停"
+  },
+  "badgeNoHost": {
+    "message": "WDM 未对此浏览器启用 — 请在 Options → General 中勾选它"
+  },
+  "menuLink": {
+    "message": "使用 WDM 下载"
+  },
+  "menuMedia": {
+    "message": "使用 WDM 下载"
+  },
+  "menuVideo": {
+    "message": "使用 WDM 下载此视频"
+  },
+  "menuUnhide": {
+    "message": "在此网站显示 WDM 视频按钮"
+  },
+  "menuAll": {
+    "message": "使用 WDM 下载全部链接"
+  },
+  "menuSel": {
+    "message": "使用 WDM 下载所选链接"
+  },
+  "menuTransfer": {
+    "message": "将下载转交给 WDM"
+  },
+  "actMedia": {
+    "message": "此页面上找到的媒体..."
+  },
+  "videoPill": {
+    "message": "下载此视频"
+  },
+  "videoPillProtected": {
+    "message": "受保护的内容"
+  },
+  "videoPillErr": {
+    "message": "无法连接 WDM"
+  },
+  "audioPill": {
+    "message": "下载此音频"
+  },
+  "selPanel": {
+    "message": "使用 WDM 下载所选文件"
+  },
+  "popAll": {
+    "message": "下载全部链接"
+  },
+  "popOpen": {
+    "message": "打开 WDM"
+  },
+  "popCapture": {
+    "message": "捕获浏览器下载"
+  },
+  "popNoMedia": {
+    "message": "此页面上未找到视频"
+  },
+  "popShowPill": {
+    "message": "在此网站显示视频按钮"
+  },
+  "popDownload": {
+    "message": "下载"
+  },
+  "popOn": {
+    "message": "已连接"
+  },
+  "popOff": {
+    "message": "未运行"
+  },
+  "popNoHost": {
+    "message": "未在此浏览器中启用"
+  },
+  "popHostExit": {
+    "message": "主机程序启动失败"
+  },
+  "popProtected": {
+    "message": "此流受保护（DRM）— WDM 无法下载。"
+  },
+  "popDlFail": {
+    "message": "WDM 未接受该下载"
+  },
+  "cannotContact": {
+    "message": "无法连接 WDM。请确认 Web Download Manager 已安装并正在运行，然后重试。"
+  },
+  "cannotFindLinks": {
+    "message": "WDM 未找到任何链接。"
+  },
+  "welInstalled": {
+    "message": "WDM 浏览器扩展已安装。在此浏览器中开始的下载将交给 WDM；当 WDM 发现可下载的内容时，网页播放器上会出现“下载此视频”面板。"
+  },
+  "welUpdated": {
+    "message": "WDM 浏览器扩展已更新。已打开的标签页无需重新加载即可继续使用。"
+  },
+  "welMissing": {
+    "message": "扩展无法连接 WDM。请安装 WDM，然后在 WDM 的 Options → General 中勾选此浏览器（“Capture downloads from the following browsers”），并重新启动浏览器。"
+  },
+  "welTipToolbar": {
+    "message": "单击工具栏上的 WDM 按钮可为当前标签页关闭或开启 WDM；右键单击可查看更多选项。"
+  },
+  "welTipKeys": {
+    "message": "单击链接时按住 Alt 可将下载留给浏览器，按住 Ins 可强制由 WDM 接管（Options → General → Keys）。"
+  },
+  "welTipMenus": {
+    "message": "右键单击链接、所选内容或页面，即可使用“使用 WDM 下载”菜单项。"
+  },
+  "welIncognito": {
+    "message": "若要在隐私窗口中使用 WDM，请在浏览器的扩展程序页面中允许此扩展在隐私窗口（无痕 / InPrivate）中运行。"
+  },
+  "welClose": {
+    "message": "关闭"
+  }
+}

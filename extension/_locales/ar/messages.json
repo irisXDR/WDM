@@ -1,0 +1,128 @@
+{
+  "extName": {
+    "message": "وحدة تكامل WDM"
+  },
+  "extDesc": {
+    "message": "تكامل WDM - Web Download Manager مع المتصفح: يرسل التنزيلات إلى WDM ويضيف عناصر القائمة ولوحة تنزيل فوق مشغلات الويب."
+  },
+  "actionTitle": {
+    "message": "WDM - Web Download Manager (انقر لتشغيل التكامل أو إيقافه)"
+  },
+  "actionDisabled": {
+    "message": "WDM - Web Download Manager [معطّل] (انقر لتشغيل التكامل أو إيقافه)"
+  },
+  "badgeDown": {
+    "message": "WDM لا يعمل — تبقى التنزيلات في المتصفح"
+  },
+  "badgeOff": {
+    "message": "التقاط التنزيلات بواسطة WDM متوقف مؤقتًا"
+  },
+  "badgeNoHost": {
+    "message": "WDM غير مفعّل لهذا المتصفح — حدّده في Options → General"
+  },
+  "menuLink": {
+    "message": "التنزيل باستخدام WDM"
+  },
+  "menuMedia": {
+    "message": "التنزيل باستخدام WDM"
+  },
+  "menuVideo": {
+    "message": "تنزيل هذا الفيديو باستخدام WDM"
+  },
+  "menuUnhide": {
+    "message": "إظهار زر فيديو WDM في هذا الموقع"
+  },
+  "menuAll": {
+    "message": "تنزيل كل الروابط باستخدام WDM"
+  },
+  "menuSel": {
+    "message": "تنزيل الروابط المحددة باستخدام WDM"
+  },
+  "menuTransfer": {
+    "message": "نقل التنزيل إلى WDM"
+  },
+  "actMedia": {
+    "message": "الوسائط الموجودة في هذه الصفحة..."
+  },
+  "videoPill": {
+    "message": "تنزيل هذا الفيديو"
+  },
+  "videoPillProtected": {
+    "message": "محتوى محمي"
+  },
+  "videoPillErr": {
+    "message": "تعذّر الوصول إلى WDM"
+  },
+  "audioPill": {
+    "message": "تنزيل هذا الصوت"
+  },
+  "selPanel": {
+    "message": "تنزيل الملفات المحددة باستخدام WDM"
+  },
+  "popAll": {
+    "message": "تنزيل كل الروابط"
+  },
+  "popOpen": {
+    "message": "فتح WDM"
+  },
+  "popCapture": {
+    "message": "التقاط تنزيلات المتصفح"
+  },
+  "popNoMedia": {
+    "message": "لم يتم العثور على مقاطع فيديو في هذه الصفحة"
+  },
+  "popShowPill": {
+    "message": "إظهار زر الفيديو في هذا الموقع"
+  },
+  "popDownload": {
+    "message": "تنزيل"
+  },
+  "popOn": {
+    "message": "متصل"
+  },
+  "popOff": {
+    "message": "لا يعمل"
+  },
+  "popNoHost": {
+    "message": "غير مفعّل في هذا المتصفح"
+  },
+  "popHostExit": {
+    "message": "تعذّر تشغيل المضيف"
+  },
+  "popProtected": {
+    "message": "هذا البث محمي (DRM) — لا يستطيع WDM تنزيله."
+  },
+  "popDlFail": {
+    "message": "لم يقبل WDM التنزيل"
+  },
+  "cannotContact": {
+    "message": "تعذّر الوصول إلى WDM. تأكد من أن Web Download Manager مثبّت وقيد التشغيل، ثم حاول مرة أخرى."
+  },
+  "cannotFindLinks": {
+    "message": "لم يعثر WDM على أي روابط."
+  },
+  "welInstalled": {
+    "message": "تم تثبيت إضافة WDM للمتصفح. التنزيلات التي تبدأها في هذا المتصفح تنتقل إلى WDM، وتظهر لوحة «تنزيل هذا الفيديو» فوق مشغلات الويب عندما يجد WDM شيئًا للتنزيل."
+  },
+  "welUpdated": {
+    "message": "تم تحديث إضافة WDM للمتصفح. تستمر علامات التبويب المفتوحة في العمل دون إعادة تحميل."
+  },
+  "welMissing": {
+    "message": "لا تستطيع الإضافة الوصول إلى WDM. ثبّت WDM، ثم حدّد هذا المتصفح في Options → General في WDM («Capture downloads from the following browsers»)، وأعد تشغيل المتصفح."
+  },
+  "welTipToolbar": {
+    "message": "انقر زر WDM في شريط الأدوات لإيقاف WDM أو تشغيله في علامة التبويب الحالية؛ وانقر بزر الماوس الأيمن للمزيد."
+  },
+  "welTipKeys": {
+    "message": "اضغط باستمرار على Alt أثناء النقر على رابط لترك التنزيل للمتصفح، أو على Ins لإجبار WDM على تولّيه (Options → General → Keys)."
+  },
+  "welTipMenus": {
+    "message": "انقر بزر الماوس الأيمن على رابط أو تحديد أو صفحة لعرض عناصر «التنزيل باستخدام WDM»."
+  },
+  "welIncognito": {
+    "message": "لاستخدام WDM في النوافذ الخاصة، اسمح لهذه الإضافة بالعمل في النوافذ الخاصة (التصفح المتخفي / InPrivate) من صفحة الإضافات في المتصفح."
+  },
+  "welClose": {
+    "message": "إغلاق"
+  }
+}

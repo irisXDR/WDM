@@ -1,0 +1,128 @@
+{
+  "extName": {
+    "message": "Module d'intégration WDM"
+  },
+  "extDesc": {
+    "message": "Intégration de WDM - Web Download Manager : envoie les téléchargements à WDM, ajoute ses menus et un panneau sur les lecteurs web."
+  },
+  "actionTitle": {
+    "message": "WDM - Web Download Manager (cliquez pour activer/désactiver l'intégration)"
+  },
+  "actionDisabled": {
+    "message": "WDM - Web Download Manager [DÉSACTIVÉ] (cliquez pour activer/désactiver l'intégration)"
+  },
+  "badgeDown": {
+    "message": "WDM n'est pas lancé — les téléchargements restent dans le navigateur"
+  },
+  "badgeOff": {
+    "message": "L'interception par WDM est en pause"
+  },
+  "badgeNoHost": {
+    "message": "WDM n'est pas activé pour ce navigateur — cochez-le dans Options → General"
+  },
+  "menuLink": {
+    "message": "Télécharger avec WDM"
+  },
+  "menuMedia": {
+    "message": "Télécharger avec WDM"
+  },
+  "menuVideo": {
+    "message": "Télécharger cette vidéo avec WDM"
+  },
+  "menuUnhide": {
+    "message": "Afficher le bouton vidéo WDM sur ce site"
+  },
+  "menuAll": {
+    "message": "Télécharger tous les liens avec WDM"
+  },
+  "menuSel": {
+    "message": "Télécharger les liens sélectionnés avec WDM"
+  },
+  "menuTransfer": {
+    "message": "Transférer le téléchargement à WDM"
+  },
+  "actMedia": {
+    "message": "Médias trouvés sur cette page..."
+  },
+  "videoPill": {
+    "message": "Télécharger cette vidéo"
+  },
+  "videoPillProtected": {
+    "message": "Contenu protégé"
+  },
+  "videoPillErr": {
+    "message": "WDM injoignable"
+  },
+  "audioPill": {
+    "message": "Télécharger cet audio"
+  },
+  "selPanel": {
+    "message": "Télécharger le(s) fichier(s) sélectionné(s) avec WDM"
+  },
+  "popAll": {
+    "message": "Télécharger tous les liens"
+  },
+  "popOpen": {
+    "message": "Ouvrir WDM"
+  },
+  "popCapture": {
+    "message": "Intercepter les téléchargements du navigateur"
+  },
+  "popNoMedia": {
+    "message": "Aucune vidéo trouvée sur cette page"
+  },
+  "popShowPill": {
+    "message": "Afficher le bouton vidéo sur ce site"
+  },
+  "popDownload": {
+    "message": "Télécharger"
+  },
+  "popOn": {
+    "message": "connecté"
+  },
+  "popOff": {
+    "message": "non lancé"
+  },
+  "popNoHost": {
+    "message": "non activé dans ce navigateur"
+  },
+  "popHostExit": {
+    "message": "l'hôte n'a pas pu démarrer"
+  },
+  "popProtected": {
+    "message": "Ce flux est protégé (DRM) — WDM ne peut pas le télécharger."
+  },
+  "popDlFail": {
+    "message": "WDM n'a pas accepté le téléchargement"
+  },
+  "cannotContact": {
+    "message": "Impossible de joindre WDM. Vérifiez que Web Download Manager est installé et lancé, puis réessayez."
+  },
+  "cannotFindLinks": {
+    "message": "WDM n'a trouvé aucun lien."
+  },
+  "welInstalled": {
+    "message": "L'extension WDM est installée. Les téléchargements lancés dans ce navigateur sont confiés à WDM, et un panneau « Télécharger cette vidéo » apparaît sur les lecteurs web lorsque WDM trouve quelque chose à télécharger."
+  },
+  "welUpdated": {
+    "message": "L'extension WDM a été mise à jour. Les onglets ouverts continuent de fonctionner sans rechargement."
+  },
+  "welMissing": {
+    "message": "L'extension ne parvient pas à joindre WDM. Installez WDM, cochez ce navigateur dans Options → General de WDM (« Capture downloads from the following browsers »), puis redémarrez le navigateur."
+  },
+  "welTipToolbar": {
+    "message": "Cliquez sur le bouton WDM de la barre d'outils pour désactiver ou réactiver WDM dans l'onglet actuel ; clic droit pour plus d'options."
+  },
+  "welTipKeys": {
+    "message": "Maintenez Alt en cliquant sur un lien pour laisser le téléchargement au navigateur, ou Ins pour forcer WDM à le prendre (Options → General → Keys)."
+  },
+  "welTipMenus": {
+    "message": "Faites un clic droit sur un lien, une sélection ou une page pour accéder aux éléments « Télécharger avec WDM »."
+  },
+  "welIncognito": {
+    "message": "Pour utiliser WDM dans les fenêtres privées, autorisez cette extension en navigation privée (Incognito / InPrivate) sur la page des extensions du navigateur."
+  },
+  "welClose": {
+    "message": "Fermer"
+  }
+}

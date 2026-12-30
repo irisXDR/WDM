@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.irisxdr.WDM</id>
+  <name>WDM - Web Download Manager</name>
+  <summary>Fast download manager with segmented transfers, queues and scheduling</summary>
+  <metadata_license>MIT</metadata_license>
+  <project_license>AGPL-3.0-or-later</project_license>
+  <description>
+    <p>WDM accelerates downloads by splitting files into segments fetched in
+    parallel, resumes broken transfers, organizes downloads into categories,
+    and supports download queues and a scheduler.</p>
+  </description>
+  <launchable type="desktop-id">io.github.irisxdr.WDM.desktop</launchable>
+  <url type="homepage">https://github.com/irisXDR/WDM</url>
+  <provides>
+    <binary>wdm</binary>
+  </provides>
+  <releases>
+    <release version="1.0.0" date="2025-01-01"/>
+  </releases>
+</component>

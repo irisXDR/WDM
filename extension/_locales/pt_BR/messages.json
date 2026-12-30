@@ -1,0 +1,128 @@
+{
+  "extName": {
+    "message": "Módulo de integração do WDM"
+  },
+  "extDesc": {
+    "message": "Integração do WDM - Web Download Manager: envia os downloads para o WDM, adiciona seus menus e um painel sobre os players da web."
+  },
+  "actionTitle": {
+    "message": "WDM - Web Download Manager (clique para ativar/desativar a integração)"
+  },
+  "actionDisabled": {
+    "message": "WDM - Web Download Manager [DESATIVADO] (clique para ativar/desativar a integração)"
+  },
+  "badgeDown": {
+    "message": "O WDM não está em execução — os downloads ficam no navegador"
+  },
+  "badgeOff": {
+    "message": "A captura do WDM está pausada"
+  },
+  "badgeNoHost": {
+    "message": "O WDM não está ativado para este navegador — marque-o em Options → General"
+  },
+  "menuLink": {
+    "message": "Baixar com o WDM"
+  },
+  "menuMedia": {
+    "message": "Baixar com o WDM"
+  },
+  "menuVideo": {
+    "message": "Baixar este vídeo com o WDM"
+  },
+  "menuUnhide": {
+    "message": "Mostrar o botão de vídeo do WDM neste site"
+  },
+  "menuAll": {
+    "message": "Baixar todos os links com o WDM"
+  },
+  "menuSel": {
+    "message": "Baixar os links selecionados com o WDM"
+  },
+  "menuTransfer": {
+    "message": "Transferir o download para o WDM"
+  },
+  "actMedia": {
+    "message": "Mídia encontrada nesta página..."
+  },
+  "videoPill": {
+    "message": "Baixar este vídeo"
+  },
+  "videoPillProtected": {
+    "message": "Conteúdo protegido"
+  },
+  "videoPillErr": {
+    "message": "WDM inacessível"
+  },
+  "audioPill": {
+    "message": "Baixar este áudio"
+  },
+  "selPanel": {
+    "message": "Baixar o(s) arquivo(s) selecionado(s) com o WDM"
+  },
+  "popAll": {
+    "message": "Baixar todos os links"
+  },
+  "popOpen": {
+    "message": "Abrir o WDM"
+  },
+  "popCapture": {
+    "message": "Capturar os downloads do navegador"
+  },
+  "popNoMedia": {
+    "message": "Nenhum vídeo encontrado nesta página"
+  },
+  "popShowPill": {
+    "message": "Mostrar o botão de vídeo neste site"
+  },
+  "popDownload": {
+    "message": "Baixar"
+  },
+  "popOn": {
+    "message": "conectado"
+  },
+  "popOff": {
+    "message": "não está em execução"
+  },
+  "popNoHost": {
+    "message": "não ativado neste navegador"
+  },
+  "popHostExit": {
+    "message": "o host não pôde ser iniciado"
+  },
+  "popProtected": {
+    "message": "Esta transmissão é protegida (DRM) — o WDM não pode baixá-la."
+  },
+  "popDlFail": {
+    "message": "O WDM não aceitou o download"
+  },
+  "cannotContact": {
+    "message": "Não foi possível contatar o WDM. Verifique se o Web Download Manager está instalado e em execução e tente novamente."
+  },
+  "cannotFindLinks": {
+    "message": "O WDM não encontrou nenhum link."
+  },
+  "welInstalled": {
+    "message": "A extensão do WDM está instalada. Os downloads iniciados neste navegador vão para o WDM, e um painel “Baixar este vídeo” aparece sobre os players da web quando o WDM encontra algo para baixar."
+  },
+  "welUpdated": {
+    "message": "A extensão do WDM foi atualizada. As guias abertas continuam funcionando sem recarregar."
+  },
+  "welMissing": {
+    "message": "A extensão não consegue contatar o WDM. Instale o WDM, marque este navegador em Options → General no WDM (“Capture downloads from the following browsers”) e reinicie o navegador."
+  },
+  "welTipToolbar": {
+    "message": "Clique no botão do WDM na barra de ferramentas para desativar ou ativar o WDM na guia atual; clique com o botão direito para mais opções."
+  },
+  "welTipKeys": {
+    "message": "Segure Alt ao clicar em um link para deixar o download com o navegador, ou Ins para forçar o WDM a assumi-lo (Options → General → Keys)."
+  },
+  "welTipMenus": {
+    "message": "Clique com o botão direito em um link, uma seleção ou uma página para ver os itens “Baixar com o WDM”."
+  },
+  "welIncognito": {
+    "message": "Para usar o WDM em janelas privadas, permita esta extensão em janelas privadas (anônimas / InPrivate) na página de extensões do navegador."
+  },
+  "welClose": {
+    "message": "Fechar"
+  }
+}

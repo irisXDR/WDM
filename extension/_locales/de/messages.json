@@ -1,0 +1,128 @@
+{
+  "extName": {
+    "message": "WDM-Integrationsmodul"
+  },
+  "extDesc": {
+    "message": "Browser-Integration für WDM - Web Download Manager: übergibt Downloads an WDM, mit Menüeinträgen und Download-Panel für Web-Player."
+  },
+  "actionTitle": {
+    "message": "WDM - Web Download Manager (klicken, um die Integration ein-/auszuschalten)"
+  },
+  "actionDisabled": {
+    "message": "WDM - Web Download Manager [DEAKTIVIERT] (klicken, um die Integration ein-/auszuschalten)"
+  },
+  "badgeDown": {
+    "message": "WDM läuft nicht — Downloads bleiben im Browser"
+  },
+  "badgeOff": {
+    "message": "Die Übernahme durch WDM ist angehalten"
+  },
+  "badgeNoHost": {
+    "message": "WDM ist für diesen Browser nicht aktiviert — haken Sie ihn unter Options → General an"
+  },
+  "menuLink": {
+    "message": "Mit WDM herunterladen"
+  },
+  "menuMedia": {
+    "message": "Mit WDM herunterladen"
+  },
+  "menuVideo": {
+    "message": "Dieses Video mit WDM herunterladen"
+  },
+  "menuUnhide": {
+    "message": "WDM-Videoschaltfläche auf dieser Website anzeigen"
+  },
+  "menuAll": {
+    "message": "Alle Links mit WDM herunterladen"
+  },
+  "menuSel": {
+    "message": "Ausgewählte Links mit WDM herunterladen"
+  },
+  "menuTransfer": {
+    "message": "Download an WDM übergeben"
+  },
+  "actMedia": {
+    "message": "Auf dieser Seite gefundene Medien..."
+  },
+  "videoPill": {
+    "message": "Dieses Video herunterladen"
+  },
+  "videoPillProtected": {
+    "message": "Geschützter Inhalt"
+  },
+  "videoPillErr": {
+    "message": "WDM nicht erreichbar"
+  },
+  "audioPill": {
+    "message": "Diese Audiodatei herunterladen"
+  },
+  "selPanel": {
+    "message": "Ausgewählte Datei(en) mit WDM herunterladen"
+  },
+  "popAll": {
+    "message": "Alle Links herunterladen"
+  },
+  "popOpen": {
+    "message": "WDM öffnen"
+  },
+  "popCapture": {
+    "message": "Browser-Downloads übernehmen"
+  },
+  "popNoMedia": {
+    "message": "Auf dieser Seite wurden keine Videos gefunden"
+  },
+  "popShowPill": {
+    "message": "Videoschaltfläche auf dieser Website anzeigen"
+  },
+  "popDownload": {
+    "message": "Herunterladen"
+  },
+  "popOn": {
+    "message": "verbunden"
+  },
+  "popOff": {
+    "message": "läuft nicht"
+  },
+  "popNoHost": {
+    "message": "in diesem Browser nicht aktiviert"
+  },
+  "popHostExit": {
+    "message": "Hilfsprogramm konnte nicht gestartet werden"
+  },
+  "popProtected": {
+    "message": "Dieser Stream ist geschützt (DRM) — WDM kann ihn nicht herunterladen."
+  },
+  "popDlFail": {
+    "message": "WDM hat den Download nicht angenommen"
+  },
+  "cannotContact": {
+    "message": "WDM ist nicht erreichbar. Stellen Sie sicher, dass Web Download Manager installiert ist und läuft, und versuchen Sie es erneut."
+  },
+  "cannotFindLinks": {
+    "message": "WDM hat keine Links gefunden."
+  },
+  "welInstalled": {
+    "message": "Die WDM-Browsererweiterung ist installiert. Downloads, die Sie in diesem Browser starten, gehen an WDM, und über Web-Playern erscheint ein Panel „Dieses Video herunterladen“, wenn WDM etwas zum Herunterladen findet."
+  },
+  "welUpdated": {
+    "message": "Die WDM-Browsererweiterung wurde aktualisiert. Geöffnete Tabs funktionieren ohne Neuladen weiter."
+  },
+  "welMissing": {
+    "message": "Die Erweiterung erreicht WDM nicht. Installieren Sie WDM, haken Sie diesen Browser in WDM unter Options → General an („Capture downloads from the following browsers“) und starten Sie den Browser neu."
+  },
+  "welTipToolbar": {
+    "message": "Klicken Sie auf die WDM-Schaltfläche in der Symbolleiste, um WDM für den aktuellen Tab aus- oder einzuschalten; ein Rechtsklick zeigt mehr."
+  },
+  "welTipKeys": {
+    "message": "Halten Sie beim Klicken auf einen Link Alt gedrückt, um den Download dem Browser zu überlassen, oder Ins, um ihn WDM zu übergeben (Options → General → Keys)."
+  },
+  "welTipMenus": {
+    "message": "Klicken Sie mit der rechten Maustaste auf einen Link, eine Auswahl oder eine Seite, um die Einträge „Mit WDM herunterladen“ zu sehen."
+  },
+  "welIncognito": {
+    "message": "Um WDM in privaten Fenstern zu verwenden, erlauben Sie diese Erweiterung auf der Erweiterungsseite des Browsers für private Fenster (Inkognito / InPrivate)."
+  },
+  "welClose": {
+    "message": "Schließen"
+  }
+}

@@ -1,0 +1,11 @@
+AddUrl | TB_ADD | Add URL | false | false
+DownloadNow | TB_RESUME | Resume | false | false
+StopDl | TB_STOP | Stop | false | false
+StopAll | TB_STOPALL | Stop All | false | false
+RemoveItem | TB_DELETE | Delete | false | false
+DelCompleted | TB_DELDONE | Delete Completed | false | false
+Options | TB_OPTIONS | Options | false | false
+SchedulerDlg | TB_SCHED | Scheduler | false | false
+StartQueue | TB_STARTQ | Start Queue | false | true
+StopQueue | TB_STOPQ | Stop Queue | false | true
+Grabber | TB_GRABBER | Grabber | false | false

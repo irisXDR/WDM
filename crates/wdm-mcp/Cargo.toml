@@ -1,0 +1,36 @@
+#  WDM - Web Download Manager, an open sourced
+#  multi platform Download Manager written in RUST
+#
+#  Copyright (C) 2026-present irisXDR <https://github.com/irisXDR>
+#
+#  This file is part of WDM.
+#
+#  WDM is free software: you can redistribute it and/or modify
+#  it under the terms of the GNU Affero General Public License v3.0 as published
+#  by the Free Software Foundation, either version 3 of the License, or
+#  (at your option) any later version.
+#
+#  WDM is distributed in the hope that it will be useful,
+#  but WITHOUT ANY WARRANTY; without even the implied warranty of
+#  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+#  GNU Affero General Public License v3.0 for more details.
+#
+#  WDM is inspired from IDM
+#
+#  You should have received a copy of the GNU Affero General Public License v3.0
+#  along with WDM.  If not, see <http://www.gnu.org/licenses/>.
+
+[package]
+name = "wdm-mcp"
+version = "0.9.0"
+license = "AGPL-3.0-or-later"
+edition = "2021"
+description = "WDM - Web Download Manager: MCP server for AI agents"
+
+[[bin]]
+name = "wdm-mcp"
+path = "src/main.rs"
+
+[dependencies]
+serde_json = "1"
+wdm = { path = "../.." }
