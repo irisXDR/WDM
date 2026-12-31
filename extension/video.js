@@ -182,7 +182,9 @@
     function ensure() {
         if (host) return;
         host = document.createElement("div");
-        host.style.cssText = "position:fixed;z-index:2147483646;display:none;max-width:var(--wdm-available-width, calc(100vw - 8px));";
+        host.style.cssText = "position:fixed;z-index:2147483647;inset:auto;margin:0;padding:0;border:0;"
+            + "background:transparent;overflow:visible;display:none;max-width:var(--wdm-available-width, calc(100vw - 8px));";
+        if (typeof host.showPopover === "function") host.setAttribute("popover", "manual");
         const sh = host.attachShadow({ mode: "closed" });
         sh.innerHTML = `
         <style>
@@ -510,7 +512,9 @@
         if (r.bottom <= 0 || r.top >= innerHeight || r.right <= 0 || r.left >= innerWidth) return false;
         const x = Math.min(Math.max(r.left + r.width / 2, 0), innerWidth - 1);
         const y = Math.min(Math.max(r.top + Math.min(r.height / 2, 40), 0), innerHeight - 1);
-        const top = document.elementFromPoint(x, y);
+        let top = document.elementFromPoint(x, y);
+        // The floating controls themselves must not count as covering the player.
+        if (host && top === host) top = document.elementsFromPoint(x, y).find((el) => el !== host);
         if (!top || top === v || v.contains(top) || top.contains(v)) return true;
         let a = v.parentElement;
         for (let i = 0; a && i < 5; i++, a = a.parentElement) {
@@ -530,11 +534,17 @@
         cur = v;
         paintPill();
         host.style.display = "block";
+        if (host.hasAttribute("popover") && !host.matches(":popover-open")) {
+            try { host.showPopover(); } catch { host.removeAttribute("popover"); }
+        }
         const r = moved ? host.getBoundingClientRect() : v.getBoundingClientRect();
         positionPill(moved ? r.left : r.right - pill.offsetWidth - 12, moved ? r.top : r.top + 8);
     }
     function hide() {
-        if (host) host.style.display = "none";
+        if (host) {
+            if (host.hasAttribute("popover") && host.matches(":popover-open")) host.hidePopover();
+            host.style.display = "none";
+        }
         closeMenus();
         cur = null;
     }

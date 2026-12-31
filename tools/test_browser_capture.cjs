@@ -791,7 +791,7 @@ test("Firefox resumes a declined POST without issuing a replacement GET", async 
     assert.deepEqual(events, [["pause", item.id], ["resume", item.id]]);
 });
 
-function videoFixture(hostname = "example.invalid", pathname = "/page", makePlayers = () => []) {
+function videoFixture(hostname = "example.invalid", pathname = "/page", makePlayers = () => [], usePopover = false) {
     const base = {
         tagName: "VIDEO", paused: false, ended: false, src: "", currentSrc: "",
         srcObject: null, baseURI: "https://example.invalid/",
@@ -813,10 +813,23 @@ function videoFixture(hostname = "example.invalid", pathname = "/page", makePlay
     widgets.p.querySelector = () => widgets.dl;
     widgets.dl.querySelector = () => ({});
     const host = { ...node(), dataset: {}, attachShadow: () => ({ getElementById: (id) => widgets[id], addEventListener() {} }) };
+    const attrs = new Map();
+    let popoverOpen = false;
+    let opens = 0;
+    let hit = null;
+    host.setAttribute = (k, v) => attrs.set(k, v);
+    host.hasAttribute = (k) => attrs.has(k);
+    host.removeAttribute = (k) => attrs.delete(k);
+    host.matches = (selector) => selector === ":popover-open" && popoverOpen;
+    if (usePopover) {
+        host.showPopover = () => { popoverOpen = true; opens++; };
+        host.hidePopover = () => { popoverOpen = false; };
+    }
     const document = {
         addEventListener(type, fn) { (handlers[type] ||= []).push(fn); },
         querySelectorAll() { return players; },
-        elementFromPoint() { return null; },
+        elementFromPoint() { return hit ? host : null; },
+        elementsFromPoint() { return [host, hit]; },
         createElement() { return host; },
         hidden: false,
         fullscreenElement: null,
@@ -845,7 +858,9 @@ function videoFixture(hostname = "example.invalid", pathname = "/page", makePlay
     });
     vm.runInContext(videoSource, context);
     const fire = (type, target) => (handlers[type] || []).forEach((fn) => fn({ target }));
-    return { sent, timers, players, host, fire, location, get appends() { return appends; } };
+    return { sent, timers, players, host, fire, location, document,
+        setCoveredPlayer(player) { hit = player; },
+        get appends() { return appends; }, get opens() { return opens; } };
 }
 
 test("the video panel ignores MediaStream players and keeps ordinary blob/MediaSource playback", () => {
@@ -886,9 +901,28 @@ test("the video panel ignores MediaStream players and keeps ordinary blob/MediaS
     sent[1].cb({ show: true, mini: false, count: 1, protected: false });
     assert.equal(fixture.appends, 1, "ordinary blob playback paints the panel");
     assert.equal(host.style.display, "block");
+    assert.equal(host.hasAttribute("popover"), false, "older browsers use fixed positioning");
     blob.srcObject = live;
     fire("loadedmetadata", blob);
     assert.equal(host.style.display, "none", "reusing a visible player for a call removes the panel");
+});
+
+test("the video widget uses a manual top layer without hiding behind itself", () => {
+    const f = videoFixture("example.invalid", "/page", (base) => [{ ...base }], true);
+    const { sent, players, host, document, fire } = f;
+    const allow = { show: true, mini: false, count: 1, protected: false };
+    sent[0].cb(allow);
+    assert.equal(host.hasAttribute("popover"), true);
+    assert.equal(host.matches(":popover-open"), true);
+    f.setCoveredPlayer(players[0]);
+    fire("play", players[0]);
+    sent[1].cb(allow);
+    assert.equal(host.matches(":popover-open"), true);
+    assert.equal(f.opens, 1, "repositioning must not reorder an open widget");
+    document.fullscreenElement = players[0];
+    fire("fullscreenchange");
+    assert.equal(host.matches(":popover-open"), false);
+    assert.equal(host.style.display, "none");
 });
 
 test("the video panel rescans a reused YouTube player after same-tab navigation", () => {
