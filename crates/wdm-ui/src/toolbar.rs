@@ -765,13 +765,20 @@ mod tests {
     fn classic_skin_has_one_square_icon_per_command() {
         let icons = skin_icons(&ToolbarSkin::Classic).unwrap();
         assert_eq!(icons.len(), TOOLBAR.len());
-        for icon in icons {
+        for (index, icon) in icons.into_iter().enumerate() {
             let egui::ImageSource::Bytes { bytes, .. } = icon else {
                 panic!("missing icon")
             };
             let rgba = image::load_from_memory(&bytes).unwrap().to_rgba8();
             assert_eq!(rgba.dimensions(), (24, 24));
             assert!(rgba.pixels().any(|p| p.0[3] > 0));
+            assert!(
+                rgba.enumerate_pixels().all(|(x, y, pixel)| {
+                    (x > 0 && x + 1 < rgba.width() && y > 0 && y + 1 < rgba.height())
+                        || pixel.0[3] == 0
+                }),
+                "Classic toolbar icon {index} touches its tile boundary"
+            );
         }
     }
 
