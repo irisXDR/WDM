@@ -791,20 +791,18 @@ test("Firefox resumes a declined POST without issuing a replacement GET", async 
     assert.deepEqual(events, [["pause", item.id], ["resume", item.id]]);
 });
 
-test("the video panel ignores MediaStream players and keeps ordinary blob/MediaSource playback", () => {
+function videoFixture(hostname = "example.invalid", pathname = "/page", makePlayers = () => []) {
     const base = {
         tagName: "VIDEO", paused: false, ended: false, src: "", currentSrc: "",
         srcObject: null, baseURI: "https://example.invalid/",
         querySelectorAll: () => [],
         getBoundingClientRect: () => ({ left: 0, top: 0, right: 400, bottom: 250, width: 400, height: 250 }),
     };
-    const live = { getTracks() { return []; } };
-    const call = { ...base, srcObject: live };
     const handlers = {};
     const sent = [];
     const timers = [];
     let appends = 0;
-    const players = [call];
+    const players = makePlayers(base);
     const node = () => ({
         style: { setProperty() {} }, classList: { toggle() {} },
         addEventListener() {}, setAttribute() {},
@@ -835,10 +833,11 @@ test("the video panel ignores MediaStream players and keeps ordinary blob/MediaS
             onChanged: { addListener() {} },
         },
     };
+    const location = { hostname, href: `https://${hostname}${pathname}` };
     const context = vm.createContext({
         chrome, document, URL,
         window: {},
-        location: { hostname: "example.invalid", href: "https://example.invalid/page" },
+        location,
         innerWidth: 1280, innerHeight: 800,
         addEventListener() {},
         setTimeout(fn) { timers.push(fn); },
@@ -846,6 +845,14 @@ test("the video panel ignores MediaStream players and keeps ordinary blob/MediaS
     });
     vm.runInContext(videoSource, context);
     const fire = (type, target) => (handlers[type] || []).forEach((fn) => fn({ target }));
+    return { sent, timers, players, host, fire, location, get appends() { return appends; } };
+}
+
+test("the video panel ignores MediaStream players and keeps ordinary blob/MediaSource playback", () => {
+    const live = { getTracks() { return []; } };
+    const fixture = videoFixture(undefined, undefined, (base) => [{ ...base, srcObject: live }]);
+    const { sent, timers, players, host, fire } = fixture;
+    const [call] = players;
 
     // The live call tile is present from the start: the initial scan, then
     // play and hover of it must not trigger a panel request at all.
@@ -856,7 +863,7 @@ test("the video panel ignores MediaStream players and keeps ordinary blob/MediaS
 
     // An ordinary MediaSource/blob player still surfaces the panel: the
     // deferred scan picks it even though the live tile comes first.
-    const blob = { ...base, currentSrc: "blob:https://example.invalid/clip", srcObject: {} };
+    const blob = { ...call, currentSrc: "blob:https://example.invalid/clip", srcObject: {} };
     players.push(blob);
     timers[0]();
     assert.equal(sent.length, 1, "scan must select the blob player despite the live tile first");
@@ -866,7 +873,7 @@ test("the video panel ignores MediaStream players and keeps ordinary blob/MediaS
     // response is dropped, nothing is painted, and it stays inert afterwards.
     blob.srcObject = live;
     sent[0].cb({ show: true, mini: false, count: 1, protected: false });
-    assert.equal(appends, 0, "a late panel_state reply must not paint over a live stream");
+    assert.equal(fixture.appends, 0, "a late panel_state reply must not paint over a live stream");
     fire("play", blob);
     fire("mouseover", blob);
     assert.equal(sent.length, 1, "a player that went live must not trigger new panel requests");
@@ -877,11 +884,44 @@ test("the video panel ignores MediaStream players and keeps ordinary blob/MediaS
     fire("play", blob);
     assert.equal(sent.length, 2);
     sent[1].cb({ show: true, mini: false, count: 1, protected: false });
-    assert.equal(appends, 1, "ordinary blob playback paints the panel");
+    assert.equal(fixture.appends, 1, "ordinary blob playback paints the panel");
     assert.equal(host.style.display, "block");
     blob.srcObject = live;
     fire("loadedmetadata", blob);
     assert.equal(host.style.display, "none", "reusing a visible player for a call removes the panel");
+});
+
+test("the video panel rescans a reused YouTube player after same-tab navigation", () => {
+    const { sent, timers, players, host, fire, location } = videoFixture(
+        "www.youtube.com", "/watch?v=first", (base) => [{ ...base }]
+    );
+    const allow = { show: true, mini: false, count: 1, protected: false };
+    assert.equal(sent.length, 1);
+    sent[0].cb(allow);
+    assert.equal(host.style.display, "block");
+    fire("play", players[0]);
+    assert.equal(sent.length, 2);
+    location.href = "https://www.youtube.com/watch?v=second";
+    fire("yt-navigate-finish");
+    assert.equal(host.style.display, "none");
+    assert.equal(sent.length, 3);
+    sent[1].cb(allow);
+    assert.equal(host.style.display, "none", "old response must not reopen the panel");
+    sent[2].cb(allow);
+    assert.equal(host.style.display, "block", "no play or hover needed for the new page");
+    fire("yt-navigate-finish");
+    assert.equal(sent.length, 3, "duplicate navigation event must not flicker the panel");
+
+    location.href = "https://www.youtube.com/watch?v=third";
+    const [player] = players.splice(0);
+    fire("yt-navigate-finish");
+    assert.equal(sent.length, 3);
+    assert.equal(host.style.display, "none");
+    players.push({ ...player });
+    timers.at(-1)();
+    assert.equal(sent.length, 4, "rescan can find the replacement player once attached");
+    sent[3].cb(allow);
+    assert.equal(host.style.display, "block");
 });
 
 test("the floating video panel stays off on Google Meet, including embedded frames", async () => {

@@ -507,6 +507,26 @@ pub fn remove_rules() -> io::Result<()> {
 
 // ------------------------------------------------------------ wiring -----
 
+#[cfg(target_os = "linux")]
+fn has_net_admin(status: &str) -> bool {
+    const CAP_NET_ADMIN: u64 = 1 << 12;
+    status.lines()
+        .find_map(|line| line.strip_prefix("CapEff:"))
+        .and_then(|mask| u64::from_str_radix(mask.trim(), 16).ok())
+        .is_some_and(|mask| mask & CAP_NET_ADMIN != 0)
+}
+
+fn can_configure_firewall() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        std::fs::read_to_string("/proc/thread-self/status")
+            .map(|status| has_net_admin(&status))
+            .unwrap_or_else(|_| unsafe { libc::geteuid() == 0 })
+    }
+    #[cfg(not(target_os = "linux"))]
+    true
+}
+
 static STARTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static V6_LISTENER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -540,6 +560,10 @@ fn start_watchdog() {
 /// disables interception honestly — without the rules nothing is
 /// redirected to us, so the proxy would listen for nothing.
 pub fn start(st: &Settings) {
+    // Browser extension capture does not need kernel interception.
+    if !can_configure_firewall() {
+        return;
+    }
     if STARTED
         .compare_exchange(
             false,
@@ -616,7 +640,7 @@ pub fn apply(st: &Settings) {
         if STARTED.load(std::sync::atomic::Ordering::Acquire) {
             let _ = install_rules_for(V6_LISTENER.load(std::sync::atomic::Ordering::Acquire));
         }
-    } else {
+    } else if can_configure_firewall() {
         let _ = remove_rules();
     }
     if let Ok(mut g) = settings_cell().write() {
@@ -627,6 +651,15 @@ pub fn apply(st: &Settings) {
 #[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_requires_effective_net_admin() {
+        assert!(has_net_admin("Name:\twdm\nCapEff:\t0000000000001200\n"));
+        assert!(!has_net_admin("CapPrm:\t0000000000001000\nCapEff:\t0000000000000200\n"));
+        assert!(!has_net_admin("CapEff:\tinvalid\n"));
+        assert!(!has_net_admin("Name:\twdm\n"));
+    }
 
     #[cfg(target_os = "linux")]
     #[test]

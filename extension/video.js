@@ -108,6 +108,7 @@
     function refreshState(then, player = cur) {
         if (hideStreamPlayer(player)) return;
         const request = ++stateRequest;
+        const page = location.href;
         if (!alive()) {
             // Orphaned by an update: take the panel down for good.
             if (host) host.remove();
@@ -117,7 +118,8 @@
         }
         try {
             chrome.runtime.sendMessage({ wdm: "panel_state", sources: playerSources(player) }, (r) => {
-                if (chrome.runtime.lastError || !r || request !== stateRequest || hideStreamPlayer(player)) return;
+                if (chrome.runtime.lastError || !r || request !== stateRequest || page !== location.href
+                    || hideStreamPlayer(player)) return;
                 state = r;
                 if (pill) paintPill();
                 if (then) then();
@@ -350,6 +352,7 @@
 
     function togglePanel() {
         const player = cur;
+        const page = location.href;
         if (!player || hideStreamPlayer(player)) return;
         if (panel.style.display === "block") {
             panel.style.display = "none";
@@ -376,7 +379,8 @@
         };
         try {
             chrome.runtime.sendMessage({ wdm: "media_list_for", sources: playerSources(player) }, (r) => {
-                if (chrome.runtime.lastError || cur !== player || hideStreamPlayer(player) || panel.style.display !== "block") return;
+                if (chrome.runtime.lastError || page !== location.href || cur !== player
+                    || hideStreamPlayer(player) || panel.style.display !== "block") return;
                 panel.querySelectorAll(".empty").forEach((n) => n.remove());
                 const list = ((r && r.list) || []).filter((m) => /^https?:/i.test(m.url));
                 if (r?.protected && list.length && list.every((m) => m.subtitle)) {
@@ -586,6 +590,26 @@
             .find((v) => !isMediaStream(v) && !v.paused && !v.ended && onScreen(v));
         if (player) surface(player);
     };
+    if (/(^|\.)youtube\.com$/i.test(location.hostname)) {
+        const videoPage = () => {
+            const url = new URL(location.href);
+            return url.pathname === "/watch" ? `watch:${url.searchParams.get("v") || ""}` : url.pathname;
+        };
+        let lastPage = videoPage();
+        document.addEventListener("yt-navigate-finish", () => {
+            const page = videoPage();
+            if (page === lastPage) return;
+            lastPage = page;
+            // The same player may still be running, without a new play event.
+            ++stateRequest;
+            dragOff = null;
+            hide();
+            scan();
+            for (const delay of [350, 1200]) {
+                setTimeout(() => { if (videoPage() === page) scan(); }, delay);
+            }
+        }, true);
+    }
     // The worker caches native Options in extension storage. Only the frame's
     // exact hostname can opt a player attribute into media discovery.
     function applySiteRules(rules) {

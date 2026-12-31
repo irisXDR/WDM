@@ -342,6 +342,16 @@ pub fn plan_unix(
             plan.removes.push(file);
         }
     }
+    // Brave Origin has a separate Chromium user-data root on Linux.
+    if os == Os::Linux {
+        let file = under_home(".config/BraveSoftware/Brave-Origin/NativeMessagingHosts")
+            .join(format!("{}.json", HOST_NAME));
+        if enabled.contains(&r"SOFTWARE\BraveSoftware\Brave-Browser") {
+            plan.writes.push((file, chromium));
+        } else {
+            plan.removes.push(file);
+        }
+    }
     let ff = under_home(mozilla_dir(os)).join(format!("{}.json", HOST_NAME));
     if wants_firefox(browsers) {
         plan.writes.push((
@@ -613,6 +623,25 @@ mod tests {
             .any(|f| slashy(f).contains("Chromium/NativeMessagingHosts")));
     }
 
+    #[test]
+    fn plan_linux_brave_origin() {
+        let home = Path::new("/h");
+        let exe = Path::new("/usr/bin/wdm");
+        let origin = home.join(".config").join("BraveSoftware").join("Brave-Origin")
+            .join("NativeMessagingHosts").join("com.wdm.host.json");
+        for browser in ["Brave Browser", "brave-origin", "WDM Extension (Native Messaging)"] {
+            let plan = plan_unix(Os::Linux, home, exe, EXT_IDS, &names(&[browser]));
+            let (_, contents) = plan.writes.iter().find(|(path, _)| path == &origin).unwrap();
+            assert_eq!(serde_json::from_str::<Value>(contents).unwrap(), chromium_manifest(exe, EXT_IDS));
+            assert!(!plan.removes.contains(&origin));
+        }
+        let disabled = plan_unix(Os::Linux, home, exe, EXT_IDS, &names(&["Google Chrome"]));
+        assert!(disabled.removes.contains(&origin));
+        assert!(!disabled.writes.iter().any(|(path, _)| path == &origin));
+        let mac = plan_unix(Os::Macos, home, exe, EXT_IDS, &names(&["Brave Browser"]));
+        assert!(!mac.writes.iter().any(|(path, _)| path == &origin));
+    }
+
     /// Golden target paths, Linux + generic row expansion.
     #[test]
     fn plan_linux_generic_row() {
@@ -626,9 +655,8 @@ mod tests {
             &names(&["WDM Extension (Native Messaging)", "Mozilla Firefox"]),
         );
         let written: Vec<String> = p.writes.iter().map(|(f, _)| slashy(f)).collect();
-        // generic row -> all distinct vendor dirs (Brave's two roots
-        // share one dir -> 8 vendor files, plus Firefox)
-        assert_eq!(written.len(), 9);
+        // 8 distinct vendor dirs, plus Brave Origin and Firefox.
+        assert_eq!(written.len(), 10);
         assert!(written
             .iter()
             .any(|f| f == "h/.config/chromium/NativeMessagingHosts/com.wdm.host.json"));
