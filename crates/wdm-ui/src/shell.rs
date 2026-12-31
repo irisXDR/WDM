@@ -78,7 +78,6 @@ pub struct ShellState {
     pub clipboard_out: Option<String>,
     /// Tray icon registered (View > WDM tray icon).
     pub tray_vis: bool,
-    pub(crate) toolbar_skin: (wdm::model::ToolbarSkin, Vec<egui::ImageSource<'static>>),
     /// The tray icon: `None` until the first frame builds it (lazy, so
     /// headless `ShellState::new` never touches the OS), `Some(None)`
     /// after a failed build (no StatusNotifier host).
@@ -199,7 +198,6 @@ impl ShellState {
             clip_text: None,
             clipboard_out: None,
             tray_vis: true,
-            toolbar_skin: Default::default(),
             tray: None,
             drop_open: false,
             ole: crate::ole_drop::State::new(),

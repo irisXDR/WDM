@@ -31,10 +31,9 @@
 //! render (apply_toolbar_visibility is a no-op).
 
 use crate::dlgrt::{Act, CtlOps, DEvent, DialogLogic, DlgCtx};
-use crate::toolbar::{BUILTIN_SKINS, TOOLBAR};
+use crate::toolbar::TOOLBAR;
 use wdm::appcore::AppCore;
 use wdm::layouts::K;
-use wdm::model::ToolbarSkin;
 
 pub const TEMPLATE: u32 = 147;
 pub const WIRED: &[i32] = &[1203, 1088, 1051, 1163, 1202];
@@ -42,53 +41,15 @@ pub const WIRED: &[i32] = &[1203, 1088, 1051, 1163, 1202];
 /// raw_mk's first checkbox id — 0xA000 + button index.
 pub const CHECK_BASE: i32 = 0xA000;
 
-const SKIN: i32 = 0xb100;
-const BROWSE: i32 = 0xb101;
-
 const UP: i32 = CHECK_BASE + 100;
 const DOWN: i32 = CHECK_BASE + 200;
 
 #[derive(Default)]
 pub struct ToolbarCustomize {
     order: Vec<i32>,
-    artwork: Vec<std::path::PathBuf>,
 }
 
 impl ToolbarCustomize {
-    fn artwork_choices(&mut self, d: &mut DlgCtx, core: &AppCore, selected: &ToolbarSkin) {
-        self.artwork = core.toolbar_artwork();
-        let choice = if let ToolbarSkin::Png(path) = selected {
-            let index = self
-                .artwork
-                .iter()
-                .position(|candidate| candidate == path)
-                .unwrap_or_else(|| {
-                    self.artwork.push(path.clone());
-                    self.artwork.len() - 1
-                });
-            index + BUILTIN_SKINS.len()
-        } else {
-            BUILTIN_SKINS
-                .iter()
-                .position(|(_, skin)| skin == selected)
-                .unwrap_or(0)
-        };
-        d.combo_clear(SKIN);
-        for (title, _) in BUILTIN_SKINS {
-            d.combo_add(
-                SKIN,
-                crate::language::text(core.settings.desktop_language, title),
-            );
-        }
-        for path in &self.artwork {
-            d.combo_add(
-                SKIN,
-                &path.file_stem().unwrap_or_default().to_string_lossy(),
-            );
-        }
-        d.combo_sel(SKIN, choice as i32);
-    }
-
     fn arrange(&self, d: &mut DlgCtx) {
         for (row, &id) in self.order.iter().enumerate() {
             let y = 6 + row as i32 * 14;
@@ -116,17 +77,7 @@ impl DialogLogic for ToolbarCustomize {
         // over the buttons (the spawned HWNDs are created last → on
         // top). Move the buttons under the rows and size the extra height
         // to cover the button band too.
-        let y = 6 + n * 14 + 4;
-        d.spawn_ctl(0, K::Text, SKIN - 1, 14, y + 2, 39, 10, 0x50020000);
-        d.set_txt(
-            SKIN - 1,
-            crate::language::text(core.settings.desktop_language, "Artwork"),
-        );
-        d.spawn_ctl(0, K::ComboList, SKIN, 54, y, 88, 53, 0x50010003);
-        self.artwork_choices(d, core, &core.settings.toolbar_skin);
-        d.spawn_ctl(0, K::Push, BROWSE, 147, y, 54, 14, 0x50010000);
-        d.set_txt(BROWSE, "Import...");
-        let btn_y = y + 20;
+        let btn_y = 6 + n * 14 + 4;
         d.move_ctl(0, 1163, 18, btn_y, 50, 14);
         d.move_ctl(0, 1202, 144, btn_y, 50, 14);
         d.set_extra_h_du(btn_y + 18 - d.template().h);
@@ -157,42 +108,7 @@ impl DialogLogic for ToolbarCustomize {
     fn event(&mut self, d: &mut DlgCtx, core: &mut AppCore, ev: DEvent) -> Act {
         if let DEvent::Cmd { id, .. } = ev {
             match id {
-                BROWSE => {
-                    if let Some(path) = rfd::FileDialog::new()
-                        .set_title("Import toolbar artwork")
-                        .add_filter("PNG toolbar strip", &["png"])
-                        .pick_file()
-                    {
-                        let result = crate::toolbar::read_skin_png(&path).and_then(|bytes| {
-                            crate::toolbar::strip_icons(&bytes)?;
-                            let title = path.file_stem().unwrap_or_default().to_string_lossy();
-                            core.install_toolbar_artwork(&title, &bytes)
-                        });
-                        match result {
-                            Ok(installed) => {
-                                self.artwork_choices(d, core, &ToolbarSkin::Png(installed))
-                            }
-                            Err(e) => core.emit(wdm::appcore::Effect::Tip(e)),
-                        }
-                    }
-                }
                 1163 => {
-                    let index = d.combo_cur(SKIN).max(0) as usize;
-                    let skin = if let Some((_, skin)) = BUILTIN_SKINS.get(index) {
-                        skin.clone()
-                    } else {
-                        let Some(path) = self.artwork.get(index - BUILTIN_SKINS.len()) else {
-                            return Act::None;
-                        };
-                        ToolbarSkin::Png(path.clone())
-                    };
-                    if skin != core.settings.toolbar_skin {
-                        if let Err(error) = crate::toolbar::skin_icons(&skin) {
-                            core.emit(wdm::appcore::Effect::Tip(error));
-                            return Act::None;
-                        }
-                    }
-                    core.settings.toolbar_skin = skin;
                     core.settings.toolbar_order.clone_from(&self.order);
                     core.settings.toolbar_show = (0..TOOLBAR.len())
                         .map(|i| d.chk(CHECK_BASE + i as i32))

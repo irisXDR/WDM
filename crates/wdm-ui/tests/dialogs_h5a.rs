@@ -864,7 +864,6 @@ fn toolbar_customize_spawns_checks_and_saves() {
     assert!(d.chk(dialogs::toolbar_customize::CHECK_BASE));
     assert!(!d.chk(dialogs::toolbar_customize::CHECK_BASE + 3));
     let d = &mut m.stack_test_mut(uid);
-    d.combo_sel(0xb100, 1);
     d.set_chk(dialogs::toolbar_customize::CHECK_BASE + 3, true);
     d.set_chk(dialogs::toolbar_customize::CHECK_BASE, false);
     m.send_event(
@@ -873,81 +872,10 @@ fn toolbar_customize_spawns_checks_and_saves() {
         &mut core,
     );
     m.send_event(uid, DEvent::cmd(1163), &mut core);
-    let restored: wdm::model::Settings =
-        serde_json::from_slice(&serde_json::to_vec(&core.settings).unwrap()).unwrap();
-    assert_eq!(restored.toolbar_skin, wdm::model::ToolbarSkin::Classic);
     assert_eq!(&core.settings.toolbar_order[..2], &[1, 0]);
     assert!(!core.settings.toolbar_show[0]);
     assert!(core.settings.toolbar_show[3]);
     assert!(m.top().is_none());
-}
-
-#[test]
-fn toolbar_customize_keeps_the_selected_library_strip_and_reopens_on_it() {
-    struct Artwork {
-        first: PathBuf,
-        second: PathBuf,
-    }
-    impl wdm::appcore::Persist for Artwork {
-        fn save_downloads(&self, _: &[DownloadItem]) -> Result<(), String> {
-            Ok(())
-        }
-        fn save_queues(&self, _: &[Queue]) -> Result<(), String> {
-            Ok(())
-        }
-        fn save_settings(&self, _: &Settings) -> Result<(), String> {
-            Ok(())
-        }
-        fn toolbar_artwork(&self) -> Vec<PathBuf> {
-            vec![self.first.clone(), self.second.clone()]
-        }
-    }
-    let artwork = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../res");
-    let valid = artwork.join("toolbar-classic.png");
-    let (tx, rx) = std::sync::mpsc::channel();
-    let mut core = AppCore::new(
-        Settings::default(),
-        Vec::new(),
-        vec![Queue::main()],
-        Engine::new(tx, 0, false, Quota::disabled()),
-        rx,
-        Box::new(NullPlatform),
-        Box::new(Artwork {
-            first: artwork.join("app.png"),
-            second: valid.clone(),
-        }),
-    );
-    let open_toolbar = |core: &mut AppCore| {
-        open(
-            &wdm::layouts::D147,
-            "Customize Toolbar",
-            dialogs::ToolbarCustomize::default(),
-            core,
-        )
-    };
-    let (uid, mut manager) = open_toolbar(&mut core);
-    const ARTWORK: i32 = 0xb100;
-    let dialog = &mut manager.stack_test_mut(uid);
-    assert_eq!(dialog.combo_item_text(ARTWORK, 2), "Slate");
-    assert_eq!(dialog.combo_item_text(ARTWORK, 3), "High contrast");
-    assert_eq!(dialog.combo_item_text(ARTWORK, 5), "toolbar-classic");
-
-    dialog.combo_sel(ARTWORK, 4);
-    cmd(uid, 1163, &mut manager, &mut core);
-    assert!(manager.top().is_some());
-    assert_eq!(
-        core.settings.toolbar_skin,
-        wdm::model::ToolbarSkin::Standard
-    );
-
-    manager.stack_test_mut(uid).combo_sel(ARTWORK, 5);
-    cmd(uid, 1163, &mut manager, &mut core);
-    assert_eq!(
-        core.settings.toolbar_skin,
-        wdm::model::ToolbarSkin::Png(valid)
-    );
-    let (_, reopened) = open_toolbar(&mut core);
-    assert_eq!(reopened.top().unwrap().ctx.combo_cur(ARTWORK), 5);
 }
 
 // --------------------------------------------------------------- columns

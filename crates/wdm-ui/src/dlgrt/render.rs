@@ -2132,7 +2132,6 @@ fn render_combo(
         if language != wdm::model::DesktopLanguage::English {
             for (index, item) in items.iter_mut().enumerate() {
                 if matches!((tpl, c.id), (367, 1207) | (291, 1443) | (306, 1443))
-                    || (tpl, c.id) == (147, 0xb100) && index < 2
                     || tpl == 228 && (c.id == 1358 && index < 2 || c.id == 1213 && index == 0)
                 {
                     *item = crate::language::text(language, item).to_owned();

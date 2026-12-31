@@ -226,7 +226,7 @@ pub fn menu_bar() -> Vec<Node> {
 /// View > Toolbar (mnemonics, Large first) and the toolbar's own
 /// right-click menu (no mnemonics, Small first).
 fn toolbar_items(menubar: bool) -> Vec<Node> {
-    let mut items = if menubar {
+    if menubar {
         vec![
             item("&Customize...", Cmd::ToolbarCust),
             Node::Sep,
@@ -240,16 +240,7 @@ fn toolbar_items(menubar: bool) -> Vec<Node> {
             item("Small Buttons", Cmd::TbSmall),
             item("Large Buttons", Cmd::TbLarge),
         ]
-    };
-    items.push(sub(
-        "Artwork",
-        crate::toolbar::BUILTIN_SKINS
-            .iter()
-            .enumerate()
-            .map(|(i, (label, _))| item(label, Cmd::TbSkin(i)))
-            .collect(),
-    ));
-    items
+    }
 }
 
 /// Download-list context menu; command availability comes from `cmd::RULES`.

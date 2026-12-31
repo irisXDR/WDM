@@ -1143,23 +1143,19 @@ fn desktop_language_persists_and_older_settings_default_to_english() {
 }
 
 #[test]
-fn toolbar_skin_persists_without_reordering_or_showing_buttons() {
-    use crate::model::ToolbarSkin;
+fn legacy_toolbar_artwork_is_ignored_without_resetting_layout() {
     let dir = tempfile::tempdir().unwrap();
     let mut settings = mk_settings(dir.path());
     settings.toolbar_order = vec![3, 2, 1, 0];
     settings.toolbar_show = vec![false, true, true, false];
-    let mut rig = default_rig(settings.clone(), vec![], vec![mk_queue(1)]);
-    rig.core.set_toolbar_skin(ToolbarSkin::HighContrast);
-    rig.core.set_toolbar_skin(ToolbarSkin::HighContrast);
-    let saved = rig.persist.settings.lock().unwrap();
-    assert_eq!(saved.len(), 1);
-    assert_eq!(saved[0].toolbar_skin, ToolbarSkin::HighContrast);
-    assert_eq!(saved[0].toolbar_order, settings.toolbar_order);
-    assert_eq!(saved[0].toolbar_show, settings.toolbar_show);
-    let loaded: Settings =
-        serde_json::from_value(serde_json::to_value(&saved[0]).unwrap()).unwrap();
-    assert_eq!(loaded.toolbar_skin, ToolbarSkin::HighContrast);
+    for skin in [serde_json::json!("Classic"), serde_json::json!({"Png": "toolbar.png"})] {
+        let mut old = serde_json::to_value(&settings).unwrap();
+        old["toolbar_skin"] = skin;
+        let loaded: Settings = serde_json::from_value(old).unwrap();
+        assert_eq!(loaded.toolbar_order, settings.toolbar_order);
+        assert_eq!(loaded.toolbar_show, settings.toolbar_show);
+        assert!(serde_json::to_value(loaded).unwrap().get("toolbar_skin").is_none());
+    }
 }
 
 #[test]

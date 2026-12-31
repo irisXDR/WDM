@@ -132,12 +132,6 @@ fn texture_source(uri: &str) -> egui::Id {
     egui::Id::unique(("wdm_icon", uri))
 }
 
-pub(crate) fn forget(ctx: &egui::Context, source: &ImageSource<'_>) {
-    if let ImageSource::Bytes { uri, .. } = source {
-        ctx.data_mut(|d| d.remove::<IconTextures>(texture_source(uri)));
-    }
-}
-
 /// ILD_BLENDxx on a premultiplied pixel: the straight colour moves `k` of
 /// the way to `rgb`; alpha unchanged.
 fn blend_premul(p: [f32; 4], rgb: [u8; 3], k: f32) -> [f32; 4] {
@@ -381,25 +375,6 @@ pub fn paint_mode(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn forgetting_an_icon_frees_all_sizes_and_modes() {
-        let ctx = egui::Context::default();
-        let image = egui::include_image!("../../../res/icons/add.png");
-        let mut old_ids = Vec::new();
-        let mut out = ctx.run_ui(Default::default(), |ui| {
-            for (size, disabled) in [(24, false), (36, true), (48, false)] {
-                old_ids.push(tex(ui.ctx(), &image, size, disabled).unwrap().id());
-            }
-            forget(ui.ctx(), &image);
-            let new = tex(ui.ctx(), &image, 24, false).unwrap().id();
-            assert!(!old_ids.contains(&new));
-        });
-        assert!(old_ids
-            .iter()
-            .all(|id| out.textures_delta.free.contains(id)));
-        out.textures_delta.clear();
-    }
 
     #[test]
     fn translucent_edges_keep_resampled_color() {

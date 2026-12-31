@@ -1002,16 +1002,6 @@ pub enum DesktopLanguage {
     English,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub enum ToolbarSkin {
-    #[default]
-    Standard,
-    Classic,
-    Slate,
-    HighContrast,
-    Png(PathBuf),
-}
-
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DesktopTheme {
@@ -1101,8 +1091,6 @@ pub struct Settings {
     pub toolbar_large: bool,
     #[serde(default)]
     pub tray_classic: bool,
-    #[serde(default)]
-    pub toolbar_skin: ToolbarSkin,
     #[serde(default, alias = "follow_dark_mode", deserialize_with = "deserialize_desktop_theme")]
     pub desktop_theme: DesktopTheme,
     /// Disable decorative motion in the desktop UI.
@@ -1373,7 +1361,6 @@ impl Settings {
             font_size_pt: 0,
             toolbar_large: true,
             tray_classic: false,
-            toolbar_skin: ToolbarSkin::Standard,
             desktop_theme: DesktopTheme::default(),
             reduce_motion: false,
             desktop_language: DesktopLanguage::default(),

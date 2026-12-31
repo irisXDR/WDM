@@ -31,119 +31,6 @@ use crate::win32m::{self, Geo};
 use crate::wintext::{self, Face};
 use eframe::egui::Color32;
 
-use wdm::model::ToolbarSkin;
-
-pub(crate) const BUILTIN_SKINS: &[(&str, ToolbarSkin)] = &[
-    ("Standard", ToolbarSkin::Standard),
-    ("Classic", ToolbarSkin::Classic),
-    ("Slate", ToolbarSkin::Slate),
-    ("High contrast", ToolbarSkin::HighContrast),
-];
-
-/// Load a horizontal PNG strip in canonical command order.
-pub(crate) fn skin_icons(skin: &ToolbarSkin) -> Result<Vec<egui::ImageSource<'static>>, String> {
-    match skin {
-        ToolbarSkin::Standard => Ok(vec![]),
-        ToolbarSkin::Classic => strip_icons(include_bytes!("../../../res/toolbar-classic.png")),
-        ToolbarSkin::Slate => recolor_icons(
-            "slate",
-            |lightness| lightness,
-            [25, 39, 57],
-            [202, 220, 233],
-        ),
-        ToolbarSkin::HighContrast => recolor_icons(
-            "high-contrast",
-            |lightness| lightness.saturating_sub(224) * 8,
-            [15, 22, 31],
-            [247, 250, 253],
-        ),
-        ToolbarSkin::Png(path) => strip_icons(&read_skin_png(path)?),
-    }
-}
-
-fn recolor_icons(
-    name: &str,
-    curve: impl Fn(u8) -> u8,
-    shadow: [u8; 3],
-    highlight: [u8; 3],
-) -> Result<Vec<egui::ImageSource<'static>>, String> {
-    TOOLBAR
-        .iter()
-        .enumerate()
-        .map(|(index, button)| {
-            let egui::ImageSource::Bytes { bytes, .. } = &button.icon else {
-                return Err("Missing toolbar image.".into());
-            };
-            let mut image =
-                image::load_from_memory_with_format(bytes.as_ref(), image::ImageFormat::Png)
-                    .map_err(|e| e.to_string())?
-                    .into_rgba8();
-            for pixel in image.pixels_mut() {
-                let [r, g, b, alpha] = pixel.0.map(u16::from);
-                let gray = ((54 * r + 183 * g + 19 * b) / 256) as u8;
-                let mix = u16::from(curve(gray));
-                for channel in 0..3 {
-                    pixel[channel] = ((u16::from(shadow[channel]) * (255 - mix)
-                        + u16::from(highlight[channel]) * mix)
-                        / 255) as u8;
-                }
-                pixel[3] = alpha as u8;
-            }
-            png_source(&image, format!("bytes://wdm-toolbar/{name}/{index}.png"))
-        })
-        .collect()
-}
-
-fn png_source(image: &image::RgbaImage, uri: String) -> Result<egui::ImageSource<'static>, String> {
-    let mut encoded = std::io::Cursor::new(Vec::new());
-    image
-        .write_to(&mut encoded, image::ImageFormat::Png)
-        .map_err(|e| e.to_string())?;
-    Ok(egui::ImageSource::Bytes {
-        uri: uri.into(),
-        bytes: encoded.into_inner().into(),
-    })
-}
-
-pub(crate) fn read_skin_png(path: &std::path::Path) -> Result<Vec<u8>, String> {
-    use std::io::Read as _;
-    let mut bytes = vec![];
-    std::fs::File::open(path)
-        .map_err(|e| e.to_string())?
-        .take(4 * 1024 * 1024 + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|e| e.to_string())?;
-    if bytes.len() > 4 * 1024 * 1024 {
-        return Err("Toolbar images must be 4 MiB or smaller.".into());
-    }
-    Ok(bytes)
-}
-
-pub(crate) fn strip_icons(data: &[u8]) -> Result<Vec<egui::ImageSource<'static>>, String> {
-    use std::hash::{Hash, Hasher};
-    use std::io::Cursor;
-    let (w, h) = image::ImageReader::with_format(Cursor::new(data), image::ImageFormat::Png)
-        .into_dimensions()
-        .map_err(|e| e.to_string())?;
-    if h == 0 || h > 256 || ![TOOLBAR.len() as u32, 12].contains(&(w / h)) || w % h != 0 {
-        return Err(
-            "Choose a horizontal PNG strip with 11 or 12 square icons, up to 256 pixels per icon."
-                .into(),
-        );
-    }
-    let img = image::load_from_memory_with_format(data, image::ImageFormat::Png)
-        .map_err(|e| e.to_string())?;
-    let mut hash = std::collections::hash_map::DefaultHasher::new();
-    data.hash(&mut hash);
-    let key = hash.finish();
-    (0..TOOLBAR.len())
-        .map(|index| {
-            let tile = img.crop_imm(index as u32 * h, 0, h, h).into_rgba8();
-            png_source(&tile, format!("bytes://wdm-toolbar/{key}/{index}.png"))
-        })
-        .collect()
-}
-
 pub struct TbDef {
     pub cmd: Cmd,
     /// The Win32 resource name, recorded in the golden file.
@@ -468,19 +355,6 @@ const ARROW: Color32 = Color32::from_rgb(0x01, 0x01, 0x01);
 /// (app.rs sends TB_ENABLEBUTTON for indices 1/2/4 — DownloadNow,
 /// StopDl, RemoveItem); the rest are always enabled.
 pub fn draw(ui: &mut egui::Ui, g: &Geo, sh: &mut ShellState, core: &mut AppCore, sum: &SelSummary) {
-    if sh.toolbar_skin.0 != core.settings.toolbar_skin {
-        for image in &sh.toolbar_skin.1 {
-            crate::icons::forget(ui.ctx(), image);
-        }
-        let images = skin_icons(&core.settings.toolbar_skin).unwrap_or_else(|e| {
-            core.emit(wdm::appcore::Effect::Tip(format!(
-                "Could not load the toolbar skin. {e}"
-            )));
-            vec![]
-        });
-        sh.toolbar_skin = (core.settings.toolbar_skin.clone(), images);
-    }
-
     let ctx = ui.ctx().clone();
     let s = g.s;
     let m = tb_metrics(s, core.settings.toolbar_large);
@@ -549,18 +423,12 @@ pub fn draw(ui: &mut egui::Ui, g: &Geo, sh: &mut ShellState, core: &mut AppCore,
         let ix = r.min.x + ((slot.content_w - m.icon) / 2.0).floor();
         let icon_mode = if en {
             crate::icons::Mode::Normal
-        } else if matches!(
-            core.settings.toolbar_skin,
-            ToolbarSkin::Slate | ToolbarSkin::HighContrast
-        ) {
-            let [r, g, b, _] = win32m::FACE.to_array();
-            crate::icons::Mode::Blend([r, g, b], 57)
         } else {
             crate::icons::Mode::Disabled
         };
         crate::icons::paint_mode(
             &p,
-            sh.toolbar_skin.1.get(i).unwrap_or(&t.icon),
+            &t.icon,
             egui::pos2(ix, r.min.y + m.icon_y),
             m.icon as u32,
             icon_mode,
@@ -702,37 +570,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn new_palettes_keep_icon_shapes_and_have_distinct_colors() {
-        let rgba = |icon: &egui::ImageSource<'_>| {
-            let egui::ImageSource::Bytes { bytes, .. } = icon else {
-                panic!("missing toolbar icon")
-            };
-            image::load_from_memory(bytes).unwrap().into_rgba8()
-        };
-        let slate = skin_icons(&ToolbarSkin::Slate).unwrap();
-        let high_contrast = skin_icons(&ToolbarSkin::HighContrast).unwrap();
-        assert_eq!(slate.len(), TOOLBAR.len());
-        assert_eq!(high_contrast.len(), TOOLBAR.len());
-        for (index, button) in TOOLBAR.iter().enumerate() {
-            let original = rgba(&button.icon);
-            let slate = rgba(&slate[index]);
-            let high_contrast = rgba(&high_contrast[index]);
-            assert_eq!(original.dimensions(), slate.dimensions());
-            assert_eq!(original.dimensions(), high_contrast.dimensions());
-            assert_ne!(original, slate);
-            assert_ne!(slate, high_contrast);
-            for ((original, slate), high_contrast) in original
-                .pixels()
-                .zip(slate.pixels())
-                .zip(high_contrast.pixels())
-            {
-                assert_eq!(original[3], slate[3]);
-                assert_eq!(original[3], high_contrast[3]);
-            }
-        }
-    }
-
-    #[test]
     fn large_buttons_leave_room_for_the_full_label_at_each_scale() {
         let ctx = egui::Context::default();
         let mut out = ctx.run_ui(Default::default(), |ui| {
@@ -759,27 +596,6 @@ mod tests {
             }
         });
         out.textures_delta.clear();
-    }
-
-    #[test]
-    fn classic_skin_has_one_square_icon_per_command() {
-        let icons = skin_icons(&ToolbarSkin::Classic).unwrap();
-        assert_eq!(icons.len(), TOOLBAR.len());
-        for (index, icon) in icons.into_iter().enumerate() {
-            let egui::ImageSource::Bytes { bytes, .. } = icon else {
-                panic!("missing icon")
-            };
-            let rgba = image::load_from_memory(&bytes).unwrap().to_rgba8();
-            assert_eq!(rgba.dimensions(), (24, 24));
-            assert!(rgba.pixels().any(|p| p.0[3] > 0));
-            assert!(
-                rgba.enumerate_pixels().all(|(x, y, pixel)| {
-                    (x > 0 && x + 1 < rgba.width() && y > 0 && y + 1 < rgba.height())
-                        || pixel.0[3] == 0
-                }),
-                "Classic toolbar icon {index} touches its tile boundary"
-            );
-        }
     }
 
     #[test]

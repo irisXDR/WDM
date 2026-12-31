@@ -66,56 +66,6 @@ pub fn data_dir() -> PathBuf {
     d
 }
 
-pub(crate) fn toolbar_artwork(root: &Path) -> Vec<PathBuf> {
-    let mut paths: Vec<_> = std::fs::read_dir(root.join("toolbars"))
-        .into_iter()
-        .flatten()
-        .filter_map(Result::ok)
-        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))
-        .map(|entry| entry.path())
-        .filter(|path| {
-            path.extension()
-                .is_some_and(|ext| ext.eq_ignore_ascii_case("png"))
-        })
-        .collect();
-    paths.sort_by_cached_key(|path| {
-        path.file_name()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .to_lowercase()
-    });
-    paths
-}
-
-pub(crate) fn install_toolbar_artwork(
-    root: &Path,
-    title: &str,
-    bytes: &[u8],
-) -> std::io::Result<PathBuf> {
-    use std::io::Write;
-    let dir = root.join("toolbars");
-    std::fs::create_dir_all(&dir)?;
-    let name = format!("{}.png", crate::util::sanitize_filename(title));
-    let path = crate::util::unique_path(&dir, &name);
-    let mut temp = tempfile::NamedTempFile::new_in(dir)?;
-    temp.write_all(bytes)?;
-    temp.persist_noclobber(&path).map_err(|e| e.error)?;
-    Ok(path)
-}
-
-#[cfg(test)]
-#[test]
-fn installed_toolbar_artwork_survives_import_of_a_different_strip_with_the_same_name() {
-    let dir = tempfile::tempdir().unwrap();
-    let first = install_toolbar_artwork(dir.path(), "Sample", b"first").unwrap();
-    let second = install_toolbar_artwork(dir.path(), "Sample", b"second").unwrap();
-    let library = toolbar_artwork(dir.path());
-    assert_eq!(library.len(), 2);
-    assert!(library.contains(&first) && library.contains(&second));
-    assert_eq!(std::fs::read(first).unwrap(), b"first");
-    assert_eq!(std::fs::read(second).unwrap(), b"second");
-}
-
 /// A file that exists but fails to parse is renamed to `<name>.bad` (kept
 /// so a hand-edit can be rescued) and the load falls back to defaults
 /// instead of panicking or silently wiping the list. A stale `.bad` is

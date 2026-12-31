@@ -61,7 +61,6 @@ pub enum Cmd {
     ToolbarCust,
     TbLarge,
     TbSmall,
-    TbSkin(usize),
     Theme(DesktopTheme),
     ReduceMotion,
     Language(DesktopLanguage),
@@ -171,7 +170,6 @@ pub const EVERY: &[Cmd] = &[
     Cmd::ToolbarCust,
     Cmd::TbLarge,
     Cmd::TbSmall,
-    Cmd::TbSkin(0),
     Cmd::Theme(DesktopTheme::Light),
     Cmd::ReduceMotion,
     Cmd::Language(DesktopLanguage::English),
@@ -499,11 +497,6 @@ pub fn checked(cmd: &Cmd, st: &Settings, drop_open: bool, tray_vis: bool) -> Opt
     if let Cmd::Language(language) = cmd {
         return Some(st.desktop_language == *language);
     }
-    if let Cmd::TbSkin(choice) = cmd {
-        return crate::toolbar::BUILTIN_SKINS
-            .get(*choice)
-            .map(|(_, skin)| st.toolbar_skin == *skin);
-    }
     CHECKS
         .iter()
         .find(|(c, _)| c == cmd)
@@ -524,12 +517,6 @@ pub fn serialize_checks() -> String {
             "{:?} | language={}\n",
             Cmd::Language(language),
             tag.as_str().unwrap()
-        ));
-    }
-    for (choice, (_, skin)) in crate::toolbar::BUILTIN_SKINS.iter().enumerate() {
-        s.push_str(&format!(
-            "{:?} | toolbar_skin={skin:?}\n",
-            Cmd::TbSkin(choice)
         ));
     }
     s.push_str(
@@ -800,11 +787,6 @@ pub fn dispatch(sh: &mut crate::shell::ShellState, core: &mut AppCore, cmd: Cmd)
         Cmd::Sort(0) => core.sort_by(usize::MAX),
         Cmd::Sort(i) => core.sort_by(*SORT_KEYS.get(i - 1).unwrap_or(&0)),
         Cmd::ToolbarCust => crate::dialogs::open_toolbar_customize(sh, core),
-        Cmd::TbSkin(choice) => {
-            if let Some((_, skin)) = crate::toolbar::BUILTIN_SKINS.get(choice) {
-                core.set_toolbar_skin(skin.clone());
-            }
-        }
         Cmd::UrlList => crate::dialogs::open_url_list(sh, core),
         Cmd::Columns => crate::dialogs::open_columns(sh, core),
         Cmd::TbLarge | Cmd::TbSmall => {

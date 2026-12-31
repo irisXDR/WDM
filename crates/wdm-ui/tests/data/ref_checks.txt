@@ -51,8 +51,4 @@ Language(Bosnian) | language=bs
 Language(Estonian) | language=et
 Language(Mongolian) | language=mn
 Language(Georgian) | language=ka
-TbSkin(0) | toolbar_skin=Standard
-TbSkin(1) | toolbar_skin=Classic
-TbSkin(2) | toolbar_skin=Slate
-TbSkin(3) | toolbar_skin=HighContrast
 dynamic-label HideCats: "Hide &categories" when categories_visible else "Show &categories"

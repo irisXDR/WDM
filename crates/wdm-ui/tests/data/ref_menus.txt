@@ -61,11 +61,6 @@ submenu &Toolbar
   sep
   item &Large Buttons | TbLarge
   item &Small Buttons | TbSmall
-  submenu Artwork
-    item Standard | TbSkin(0)
-    item Classic | TbSkin(1)
-    item Slate | TbSkin(2)
-    item High contrast | TbSkin(3)
 submenu &WDM tray icon
   item &3D style | Tray3D
   item &Classic style | TrayClassic

@@ -3093,7 +3093,7 @@ fn toolbar_customization_footer_is_inside_the_client_at_render_dpi() {
         let view = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
         let mut out = RenderOut::default();
         render::render_client(ui, &mut dialog, &mut out, view, size, off, true);
-        for id in [1163, 1202, 0xb100] {
+        for id in [1163, 1202] {
             let control = out.drawn.iter().find(|c| c.id == id).unwrap();
             let spec = dialog
                 .ctx

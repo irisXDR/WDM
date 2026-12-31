@@ -197,18 +197,7 @@ fn header_and_toolbar_menus_match_reference() {
         &wdm_menu(&mut sh, &core, CtxKind::Header, &[]),
     );
     let toolbar = wdm_menu(&mut sh, &core, CtxKind::Toolbar, &[]);
-    let (common, artwork) = toolbar.split_at(spec["toolbar"].len());
-    same("toolbar", &spec["toolbar"], common);
-    assert_eq!(
-        artwork,
-        [
-            "Artwork>",
-            "  Standard|1|1",
-            "  Classic|1|0",
-            "  Slate|1|0",
-            "  High contrast|1|0",
-        ]
-    );
+    same("toolbar", &spec["toolbar"], &toolbar);
 }
 
 #[test]

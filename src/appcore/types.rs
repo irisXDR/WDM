@@ -237,16 +237,6 @@ pub trait Persist: Send {
     fn save_media_catalog(&self, _catalog: &super::MediaCatalogCache) -> Result<(), String> {
         Ok(())
     }
-    fn toolbar_artwork(&self) -> Vec<std::path::PathBuf> {
-        Vec::new()
-    }
-    fn install_toolbar_artwork(
-        &self,
-        _name: &str,
-        _bytes: &[u8],
-    ) -> Result<std::path::PathBuf, String> {
-        Err("Toolbar storage is unavailable.".into())
-    }
     /// Site Grabber projects, one per name.
     fn save_grab_project(&self, _p: &crate::grabber::GrabProject) -> Result<(), String> {
         Ok(())
@@ -268,17 +258,6 @@ impl Persist for FsPersist {
     }
     fn save_media_catalog(&self, catalog: &super::MediaCatalogCache) -> Result<(), String> {
         crate::store::save_media_catalog(catalog)
-    }
-    fn toolbar_artwork(&self) -> Vec<std::path::PathBuf> {
-        crate::store::toolbar_artwork(&crate::store::data_dir())
-    }
-    fn install_toolbar_artwork(
-        &self,
-        name: &str,
-        bytes: &[u8],
-    ) -> Result<std::path::PathBuf, String> {
-        crate::store::install_toolbar_artwork(&crate::store::data_dir(), name, bytes)
-            .map_err(|e| format!("Could not import toolbar artwork. {e}"))
     }
     fn save_downloads(&self, items: &[DownloadItem]) -> Result<(), String> {
         crate::store::save_downloads(items)

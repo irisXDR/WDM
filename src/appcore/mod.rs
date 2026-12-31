@@ -185,18 +185,6 @@ fn restore_checkpoint_progress(item: &mut DownloadItem) {
 }
 
 impl AppCore {
-    pub fn toolbar_artwork(&self) -> Vec<std::path::PathBuf> {
-        self.persist.toolbar_artwork()
-    }
-
-    pub fn install_toolbar_artwork(
-        &self,
-        name: &str,
-        bytes: &[u8],
-    ) -> Result<std::path::PathBuf, String> {
-        self.persist.install_toolbar_artwork(name, bytes)
-    }
-
     pub fn set_reduce_motion(&mut self, reduce: bool) {
         if self.settings.reduce_motion != reduce {
             self.settings.reduce_motion = reduce;
@@ -214,13 +202,6 @@ impl AppCore {
     pub fn set_desktop_language(&mut self, language: crate::model::DesktopLanguage) {
         if self.settings.desktop_language != language {
             self.settings.desktop_language = language;
-            self.save_state();
-        }
-    }
-
-    pub fn set_toolbar_skin(&mut self, skin: crate::model::ToolbarSkin) {
-        if self.settings.toolbar_skin != skin {
-            self.settings.toolbar_skin = skin;
             self.save_state();
         }
     }
