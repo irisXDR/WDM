@@ -1768,6 +1768,9 @@ impl Engine {
                     return Err(RunErr::Msg(m));
                 }
                 Err(CallErr::Http(e)) => {
+                    if matches!(e, ureq::Error::Status(403, _)) {
+                        trace_forbidden(item, "single", pos, rng.as_deref());
+                    }
                     // A refused optimistic range: give up the range, not the
                     // download. The retry goes out plain and its 200 is the
                     // restart decision below, so this server lands exactly
@@ -1814,7 +1817,11 @@ impl Engine {
                                 }
                             }
                         }
-                        let m = if item.url != cur {
+                        let m = if matches!(e, ureq::Error::Status(403, _)) {
+                            phase.store(seg_phase::CLOSED_ERR, Ordering::Relaxed);
+                            emit_phase(seg_phase::CLOSED_ERR, pos);
+                            forbidden_status(pos)
+                        } else if item.url != cur {
                             "the download link has expired (refresh the download address)"
                                 .to_string()
                         } else {
@@ -4373,6 +4380,14 @@ pub fn probe(item: &DownloadItem, opts: &EngOpts) -> Result<ProbeInfo, RunErr> {
         Err(CallErr::Http(e)) => format!("probe failed: {e}"),
         Err(CallErr::Refused(m)) => format!("probe refused: {m}"),
     });
+    if matches!(&head, Err(CallErr::Http(ureq::Error::Status(403, _)))) {
+        trace_forbidden(
+            item,
+            "probe",
+            resume_at.unwrap_or(0),
+            (!via_head && post.is_none()).then_some(range.as_str()),
+        );
+    }
     match head {
         Ok(resp) => {
             if resp.status() == 304 {
@@ -8646,6 +8661,7 @@ impl Engine {
                 Err(CallErr::Http(ureq::Error::Status(416, _))) if pos > 0 => break,
                 Err(CallErr::Http(e)) => {
                     if matches!(e, ureq::Error::Status(403, _)) {
+                        trace_forbidden(item, "media", pos, Some(&rng));
                         if let Some(new) = yt_remint(item, &cur, pos, opts) {
                             cur = new;
                             tries += 1;
@@ -8659,7 +8675,11 @@ impl Engine {
                         return Err(ae);
                     }
                     if let Some(m) = dead_link(&e) {
-                        return Err(RunErr::Msg(m.to_string()));
+                        return Err(RunErr::Msg(if matches!(e, ureq::Error::Status(403, _)) {
+                            forbidden_status(pos)
+                        } else {
+                            m.to_string()
+                        }));
                     }
                     tries += 1;
                     if tries > opts.retries {
@@ -8961,6 +8981,9 @@ fn segment_download(
                 return Err(RunErr::Msg(format!("Segment {}: {}", idx + 1, m)));
             }
             Err(CallErr::Http(e)) => {
+                if matches!(e, ureq::Error::Status(403, _)) {
+                    trace_forbidden(item, "segment", pos, Some(&rng));
+                }
                 // Digest nonce expired mid-download (stale=true or a new
                 // nonce): adopt it and reconnect instead of re-asking.
                 if let (Some(d), ureq::Error::Status(401, resp)) = (opts.digest.as_ref(), &e) {
@@ -9012,7 +9035,9 @@ fn segment_download(
                         }
                         continue;
                     }
-                    let m = if item.url != cur {
+                    let m = if matches!(e, ureq::Error::Status(403, _)) {
+                        forbidden_status(pos)
+                    } else if item.url != cur {
                         "the download link has expired (refresh the download address)".to_string()
                     } else {
                         m.to_string()
@@ -9172,14 +9197,31 @@ fn is_cross_device(e: &std::io::Error) -> bool {
         || (cfg!(unix) && e.raw_os_error() == Some(18))
 }
 
-/// HTTP statuses that mean the file itself is gone: retrying only delays
-/// the inevitable and masks the real error.
+const FORBIDDEN_STATUS: &str = "Access forbidden: the server refused the download request (HTTP 403)";
+
+fn forbidden_status(pos: u64) -> String {
+    if pos == 0 {
+        FORBIDDEN_STATUS.to_string()
+    } else {
+        format!("{FORBIDDEN_STATUS} at byte {pos}")
+    }
+}
+
+// This trace event omits URLs, cookies, and response contents.
+fn trace_forbidden(item: &DownloadItem, stage: &str, pos: u64, range: Option<&str>) {
+    net::trace(|| format!(
+        "http_forbidden item={} stage={stage} offset={pos} range={}",
+        item.id, range.unwrap_or("none")
+    ));
+}
+
+/// HTTP statuses that are not ordinary transient connection errors.
 fn dead_link(e: &ureq::Error) -> Option<&'static str> {
     match e {
         ureq::Error::Status(404, _) => Some("the file is gone (404 Not Found)"),
         ureq::Error::Status(410, _) => Some("the file is gone (410 Gone)"),
         ureq::Error::Status(401, _) => Some("the server demands authorization (401)"),
-        ureq::Error::Status(403, _) => Some("access forbidden — the link is dead or gated (403)"),
+        ureq::Error::Status(403, _) => Some(FORBIDDEN_STATUS),
         _ => None,
     }
 }
@@ -12827,6 +12869,56 @@ busy"
                 return evs;
             }
         }
+    }
+
+    #[test]
+    fn forbidden_resume_reports_offset_and_retains_partial_file() {
+        use std::io::{BufRead, BufReader, Write};
+        let dir = tempfile::tempdir().unwrap();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/data.bin", listener.local_addr().unwrap());
+        let (range_tx, range_rx) = mpsc::channel();
+        thread::spawn(move || {
+            for response in [
+                &b"HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 0-7/8\r\nContent-Type: application/octet-stream\r\nContent-Length: 8\r\nConnection: close\r\n\r\nkeep"[..],
+                &b"HTTP/1.1 403 Forbidden\r\nContent-Length: 6\r\nConnection: close\r\n\r\ndenied"[..],
+            ] {
+                let (mut stream, _) = listener.accept().unwrap();
+                stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+                let mut reader = BufReader::new(&mut stream);
+                let mut range = String::new();
+                loop {
+                    let mut line = String::new();
+                    if reader.read_line(&mut line).unwrap() == 0 || line == "\r\n" {
+                        break;
+                    }
+                    if let Some((name, value)) = line.split_once(':') {
+                        if name.eq_ignore_ascii_case("range") {
+                            range = value.trim().to_owned();
+                        }
+                    }
+                }
+                range_tx.send(range).unwrap();
+                stream.write_all(response).unwrap();
+            }
+        });
+        let mut item = DownloadItem::new(31, url, dir.path().to_path_buf(), "General".into());
+        item.filename = "data.bin".into();
+        let mut opts = opts_with(false);
+        opts.max_conn = 1;
+        opts.retries = 1;
+        let events = run_until_parked_with(item.clone(), opts);
+        assert!(events.iter().any(|e| matches!(e,
+            EngineEvent::State { state: DLState::Error, status, .. }
+                if status.contains("HTTP 403") && status.ends_with("at byte 4"))));
+        let last = events.iter().rev().find_map(|e| match e {
+            EngineEvent::Progress { segs, .. } => segs.first(),
+            _ => None,
+        }).unwrap();
+        assert_eq!((last.phase, last.pos), (seg_phase::CLOSED_ERR, 4));
+        assert_eq!(std::fs::read(item.part_path()).unwrap(), b"keep");
+        assert!(!events.iter().any(|e| matches!(e, EngineEvent::Complete { .. })));
+        assert_eq!(range_rx.try_iter().collect::<Vec<_>>(), ["bytes=0-", "bytes=4-"]);
     }
 
     /// Resuming data on disk from a server that can't continue parks the
