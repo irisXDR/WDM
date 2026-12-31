@@ -49,6 +49,7 @@ ROOT = os.path.join(os.path.dirname(__file__), "..")
 SRC = os.path.join(ROOT, "extension")
 KEY = os.environ.get("WDM_EXT_KEY", "")
 OUT = os.path.join(ROOT, "dist", "wdm_ext.crx")
+CHROME_STORE_ID = "iebehahadffajpchhejjmpcbbolemjph"
 
 
 def openssl() -> str:
@@ -98,6 +99,23 @@ def chrome_store_manifest(path: str) -> bytes:
     CRX identity (see CWS_SUBMISSION.md)."""
     m = json.loads(chrome_manifest(path))
     m.pop("key", None)
+    return (json.dumps(m, indent=4, ensure_ascii=False) + "\n").encode("utf-8")
+
+
+def chrome_store_unpacked_manifest(path: str, *, public_key: str) -> bytes:
+    key = "".join(public_key.split())
+    if not key:
+        raise ValueError("Set WDM_CWS_PUBLIC_KEY to the Chrome Web Store item's public key (base64 body).")
+    try:
+        der = base64.b64decode(key, validate=True)
+    except ValueError as exc:
+        raise ValueError("WDM_CWS_PUBLIC_KEY must be the base64 body, without PEM delimiters.") from exc
+    digest = hashlib.sha256(der).hexdigest()[:32]
+    extension_id = digest.translate(str.maketrans("0123456789abcdef", "abcdefghijklmnop"))
+    if extension_id != CHROME_STORE_ID:
+        raise ValueError(f"WDM_CWS_PUBLIC_KEY is for {extension_id}, not {CHROME_STORE_ID}.")
+    m = json.loads(chrome_manifest(path))
+    m["key"] = key
     return (json.dumps(m, indent=4, ensure_ascii=False) + "\n").encode("utf-8")
 
 
@@ -175,16 +193,24 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     target = parser.add_mutually_exclusive_group()
     target.add_argument("--chrome-upload", type=Path, metavar="ZIP", help="build a Chrome Web Store upload archive")
+    target.add_argument("--chromium-unpacked", type=Path, metavar="ZIP", help="build a Chromium Load unpacked archive with a stable ID")
+    target.add_argument("--chrome-store-unpacked", type=Path, metavar="ZIP", help="build a Chromium Load unpacked archive matching the Chrome Web Store ID")
     target.add_argument("--firefox-upload", type=Path, metavar="ZIP", help="build a Firefox Add-ons upload archive")
     target.add_argument("--firefox-test", type=Path, metavar="ZIP", help="build an archive for temporary Firefox testing")
     args = parser.parse_args()
-    output = args.chrome_upload or args.firefox_upload or args.firefox_test
+    output = args.chrome_upload or args.chromium_unpacked or args.chrome_store_unpacked or args.firefox_upload or args.firefox_test
     if output is None:
         main()
     else:
         manifest_for = chrome_store_manifest if args.chrome_upload else chrome_manifest
+        if args.chrome_store_unpacked:
+            manifest_for = partial(chrome_store_unpacked_manifest, public_key=os.environ.get("WDM_CWS_PUBLIC_KEY", ""))
         if args.firefox_upload or args.firefox_test:
             manifest_for = partial(firefox_manifest, for_store=args.firefox_upload is not None)
+        try:
+            archive = make_zip(manifest_for)
+        except ValueError as exc:
+            parser.error(str(exc))
         output.parent.mkdir(parents=True, exist_ok=True)
-        output.write_bytes(make_zip(manifest_for))
+        output.write_bytes(archive)
         print(f"{output} ({output.stat().st_size} bytes)")

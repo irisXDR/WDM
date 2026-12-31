@@ -61,6 +61,22 @@ function worker(firefox = false) {
     return { listener, chrome, context, events, message, clickMenu, responseHeaders, updated };
 }
 
+test("a panel notification tolerates a tab with no content script", () => {
+    const { chrome, context } = worker();
+    let errorRead = false;
+    Object.defineProperty(chrome.runtime, "lastError", { get() {
+        errorRead = true;
+        return { message: "Could not establish connection. Receiving end does not exist." };
+    } });
+    chrome.tabs.sendMessage = (id, msg, callback) => {
+        assert.equal(id, 42);
+        assert.equal(msg.wdm, "media_found");
+        callback();
+    };
+    context.pokePanel(42);
+    assert.equal(errorRead, true);
+});
+
 test("media response filenames preserve literal percents and prefer valid extended names", async () => {
     const { chrome, context, message, responseHeaders } = worker();
     const tab = { id: 42, url: "https://example.invalid/player" };

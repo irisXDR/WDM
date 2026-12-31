@@ -36,7 +36,15 @@ SAMPLE-AES and license-based DRM streams are unsupported by design.
 
 ## Browser capture and media
 
-The `extension/` directory is a standard MV3 extension &mdash; load it unpacked in any Chromium browser (*Extensions &rarr; Load unpacked*), or use the signed extension from the Windows release. It intercepts downloads and hands them to WDM over native messaging.
+For Chrome, Chromium, or Brave, download `wdm-extension-<version>-chromium-unpacked.zip` from the [release assets](https://github.com/irisXDR/WDM/releases), extract it to a folder you can keep, then enable **Developer mode** on the browser's extensions page and select **Load unpacked**. New release ZIPs use the Chrome Web Store ID that WDM allows for native messaging. Start WDM and make sure your browser is enabled under **Options > General**.
+
+To build a local unpacked ZIP with the legacy CRX ID from a current source checkout, run `python tools/pack_crx.py --chromium-unpacked dist/wdm-extension-chromium-unpacked.zip`. The `v0.9.0` release predates this option and does not include the unpacked ZIP. To recreate it from the `v0.9.0` source, run this from the repository root:
+
+```sh
+python -B -c "from pathlib import Path; from tools.pack_crx import make_zip; Path('wdm-extension-chromium-unpacked.zip').write_bytes(make_zip())"
+```
+
+Do not load the Chrome Web Store upload ZIP (named `-chrome.zip` in `v0.9.0`) unpacked: it has no fixed extension ID. The Firefox Add-ons ZIP is a submission package, not a permanent install for Firefox. `wdm_ext.crx` is the signed package bundled with the Windows installer, not the Linux unpacked ZIP.
 
 During playback, open the WDM video panel to see captured files, HLS renditions and DASH tracks. For HLS media playlists containing MPEG-TS, the panel offers original TS and Matroska output; when the player exposes separate transport-stream video and packed AAC tracks, WDM combines them into one TS file. For compatible FLV and Adobe HDS streams, the panel offers conversion of AVC video and AAC-LC audio to MP4.
 

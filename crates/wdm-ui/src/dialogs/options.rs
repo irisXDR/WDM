@@ -198,10 +198,13 @@ impl Default for SysOps {
             system_proxy: Rc::new(wdm::net::SystemProxy::get),
             pick_folder: Rc::new(|title| rfd::FileDialog::new().set_title(title).pick_folder()),
             pick_file: Rc::new(|title, label, exts| {
-                rfd::FileDialog::new()
-                    .set_title(title)
-                    .add_filter(label, exts)
-                    .pick_file()
+                let dialog = rfd::FileDialog::new().set_title(title);
+                let dialog = if exts.is_empty() {
+                    dialog
+                } else {
+                    dialog.add_filter(label, exts)
+                };
+                dialog.pick_file()
             }),
             play_sound: Rc::new(wdm::platform::sys::play_sound),
             beep: Rc::new(|| {
@@ -521,8 +524,9 @@ impl Options {
                 // Add browser: pick exe and check it, or apply_general
                 // drops the row (it collects checked rows only).
                 1633 => {
+                    let exts: &[&str] = if cfg!(windows) { &["exe"] } else { &[] };
                     if let Some(f) =
-                        (self.sys.pick_file)("Choose browser executable", "Programs", &["exe"])
+                        (self.sys.pick_file)("Choose browser executable", "Programs", exts)
                     {
                         let g = p[pg::GENERAL];
                         let row = d.at(g).lv_count(1351);

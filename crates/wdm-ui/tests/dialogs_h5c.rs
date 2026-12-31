@@ -1105,19 +1105,18 @@ fn registration_failure_reaches_the_options_status_and_detail_dialog() {
 #[test]
 fn options_1633_add_browser_checks_row() {
     let mut core = core_with();
+    let name = if cfg!(windows) { "watson.exe" } else { "watson" };
     let (uid, mut m) = open(
         Options::with_ops(
             0,
             SysOps {
-                pick_file: Rc::new(|t, l, e| {
+                pick_file: Rc::new(move |t, l, e| {
                     assert_eq!(t, "Choose browser executable");
                     assert_eq!(l, "Programs");
-                    assert_eq!(e, ["exe"]);
-                    Some(PathBuf::from(if cfg!(windows) {
-                        "C:\\browsers\\watson.exe"
-                    } else {
-                        "/browsers/watson.exe"
-                    }))
+                    let expected: &[&str] = if cfg!(windows) { &["exe"] } else { &[] };
+                    assert_eq!(e, expected);
+                    let dir = if cfg!(windows) { "C:\\browsers" } else { "/browsers" };
+                    Some(PathBuf::from(dir).join(name))
                 }),
                 ..SysOps::silent()
             },
@@ -1128,7 +1127,7 @@ fn options_1633_add_browser_checks_row() {
     assert_eq!(pv(&mut m, uid, pg::GENERAL).lv_count(1351), 9);
     assert_eq!(
         pv(&mut m, uid, pg::GENERAL).lv_text(1351, 8, 0),
-        "watson.exe"
+        name
     );
     assert!(
         pv(&mut m, uid, pg::GENERAL).lv_checked(1351, 8),
@@ -1136,7 +1135,7 @@ fn options_1633_add_browser_checks_row() {
     );
     m.send_event(uid, cmd(0, options::APPLY), &mut core);
     assert!(
-        core.settings.browsers.iter().any(|b| b == "watson.exe"),
+        core.settings.browsers.iter().any(|b| b == name),
         "checked row committed"
     );
 }

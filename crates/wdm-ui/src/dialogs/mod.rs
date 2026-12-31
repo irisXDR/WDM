@@ -491,7 +491,7 @@ pub fn open_export_list(sh: &mut ShellState, core: &mut AppCore) {
 }
 
 /// "Download File Info" (D130). `preset` carries the extension/CLI add
-/// context; `None` is the bare Tasks > Add form.
+/// context; `None` opens the manual form and checks the clipboard once.
 pub fn open_add_url(sh: &mut ShellState, core: &mut AppCore, preset: Option<NewDownload>) {
     // One click, one dialog: interception retries re-deliver the same
     // URL while the first dialog is still unanswered.
@@ -500,12 +500,20 @@ pub fn open_add_url(sh: &mut ShellState, core: &mut AppCore, preset: Option<NewD
             return;
         }
     }
+    let preset_is_manual = preset.is_none();
+    let mut logic = AddUrl::new(preset);
+    if preset_is_manual {
+        let text = sh.clipboard_text();
+        if let Some(url) = wdm::appcore::add::clipboard_download_url(&text) {
+            logic = logic.with_prefill_url(url);
+        }
+    }
     open(
         sh,
         core,
         &wdm::layouts::D130,
         "Download File Info",
-        Box::new(AddUrl::new(preset)),
+        Box::new(logic),
     );
 }
 

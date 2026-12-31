@@ -117,6 +117,45 @@ fn j(dir: &str, a: &str, b: Option<&str>) -> String {
 // ------------------------------------------------------------- add_url
 
 #[test]
+fn add_url_clipboard_prefill_is_editable_and_does_not_queue() {
+    let mut core = core(vec![]);
+    core.settings.monitor_clipboard = false;
+    let mut sh = shell();
+    sh.clipboard = None;
+    let url = "https://downloads.example.test/archive.zip?token=A%2Bb";
+    sh.clipboard_in = Some(format!("  {url}\r\n"));
+    wdm_ui::cmd::dispatch(&mut sh, &mut core, wdm_ui::cmd::Cmd::AddUrl);
+    let top = sh.dlgs.top().unwrap();
+    let uid = top.uid;
+    assert_eq!(top.tpl.id, 130);
+    assert_eq!(top.ctx.txt(1007), url);
+    assert!(top.ctx.txt(1008).ends_with("archive.zip"));
+    assert!(sh.clipboard_in.is_none());
+    assert!(core.items.is_empty());
+
+    sh.dlgs.stack_test_mut(uid).set_txt(1007, "https://downloads.example.test/report.pdf");
+    notify(uid, 1007, EN_CHANGE, &mut sh.dlgs, &mut core);
+    assert!(sh.dlgs.top().unwrap().ctx.txt(1008).ends_with("report.pdf"));
+    assert!(core.items.is_empty());
+}
+
+#[test]
+fn add_url_clipboard_ignores_invalid_or_multiple_addresses() {
+    for text in [None, Some(""), Some("copy https://example.test/archive.zip"),
+        Some("https://example.test/a.zip\nhttps://example.test/b.zip"),
+        Some("https://example.test/a\t.zip"), Some("file:///tmp/archive.zip"), Some("https://")]
+    {
+        let mut core = core(vec![]);
+        let mut sh = shell();
+        sh.clipboard = None;
+        sh.clipboard_in = text.map(str::to_owned);
+        wdm_ui::cmd::dispatch(&mut sh, &mut core, wdm_ui::cmd::Cmd::AddUrl);
+        assert_eq!(sh.dlgs.top().unwrap().ctx.txt(1007), "", "input: {text:?}");
+        assert!(core.items.is_empty());
+    }
+}
+
+#[test]
 fn add_url_init_prefills_category_dir_save_as() {
     let mut core = core(vec![]);
     let (_uid, m) = open(

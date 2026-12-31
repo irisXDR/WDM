@@ -1,33 +1,32 @@
 # Chrome Web Store submission deck — WDM Integration Module
 
-## The extension ID fork — read before first upload
+## Extension identities
 
-The Web Store **rejects the `key` manifest field** — the upload zip deliberately
-omits it, so the store assigns its own extension ID at first upload. That ID is
-**not** the CRX identity `gbkjljobngjhhhnbkaefkogkjclifkha` baked into the native
-messaging host. Consequences:
+The Chrome Web Store upload ZIP deliberately omits the manifest `key` field.
+Upload it to the existing store item (`iebehahadffajpchhejjmpcbbolemjph`),
+which WDM already allows for native messaging. Do not load that ZIP unpacked:
+without the key, Chrome can assign an ID based on the extraction path.
 
-1. After the first upload succeeds, copy the assigned ID from the dashboard URL
-   (`chrome.google.com/webstore/devconsole/…/<32-letter-id>`) or the item's
-   detail pane.
-2. Add it as a second allowed origin: `EXT_ID` in `src/platform/nm.rs` and the
-   `ids` array in `src/platform/win32.rs` are built for exactly this — both IDs
-   must be accepted (the registry-installed CRX keeps the old one, store users
-   get the new one). This is a one-line-per-file change; do it before the
-   listing goes live, ship it in the next desktop release.
-3. The signed-CRX/self-host path is unaffected — it keeps the pinned key.
+The release Chromium unpacked ZIP uses the same ID as the Store item. In the
+Developer Dashboard for that item, open **Package > View public key**. Copy the
+base64 body (without the `BEGIN` and `END` lines) into the repository's GitHub
+Actions variable `WDM_CWS_PUBLIC_KEY`. This is a public key, not a signing secret.
+The release workflow stops if it is missing or belongs to another listing.
+
+The signed Windows CRX and local `--chromium-unpacked` mode keep the separate
+identity `gbkjljobngjhhhnbkaefkogkjclifkha`, also allowed by WDM.
 
 ## Build and verify the package
 
-The release workflow builds the Chrome upload ZIP. To prepare the same package locally, run `python tools/pack_crx.py --chrome-upload dist/wdm-extension-chrome.zip`. The store dashboard shows the item's published ID. Confirm it matches the ID accepted by WDM's native messaging host before publishing or enabling automatic installation. [Chrome upload preparation](https://developer.chrome.com/docs/webstore/prepare) · [Chrome extension IDs](https://developer.chrome.com/docs/extensions/reference/manifest/key)
+The release workflow builds the Chrome upload ZIP. To prepare the same package locally, run `python tools/pack_crx.py --chrome-upload dist/wdm-extension-chrome-webstore-upload.zip`. The store dashboard shows the item's published ID. Confirm it matches the ID accepted by WDM's native messaging host before publishing or enabling automatic installation. [Chrome upload preparation](https://developer.chrome.com/docs/webstore/prepare) · [Chrome extension IDs](https://developer.chrome.com/docs/extensions/reference/manifest/key)
 
-The release workflow also builds the Firefox Add-ons upload ZIP. Run `python tools/pack_crx.py --firefox-upload dist/wdm-extension-firefox.zip` locally and submit that archive for Mozilla signing. It keeps the `wdm@wdm.app` native messaging ID and targets Firefox 140 or later for the built-in consent prompt. The prompt declares browsing activity, website activity, and website content because download URLs, actions, and request context are sent to the desktop app. The published listing should link to the project's privacy policy. [Firefox packaging](https://extensionworkshop.com/documentation/publish/package-your-extension/) · [Firefox data consent](https://extensionworkshop.com/documentation/develop/firefox-builtin-data-consent/) · [WDM privacy policy](../../PRIVACY.md)
+The release workflow also builds the Firefox Add-ons upload ZIP. Run `python tools/pack_crx.py --firefox-upload dist/wdm-extension-firefox-addons-upload.zip` locally and submit that archive for Mozilla signing. It keeps the `wdm@wdm.app` native messaging ID and targets Firefox 140 or later for the built-in consent prompt. The prompt declares browsing activity, website activity, and website content because download URLs, actions, and request context are sent to the desktop app. The published listing should link to the project's privacy policy. [Firefox packaging](https://extensionworkshop.com/documentation/publish/package-your-extension/) · [Firefox data consent](https://extensionworkshop.com/documentation/develop/firefox-builtin-data-consent/) · [WDM privacy policy](../../PRIVACY.md)
 
 For temporary installation, open `about:debugging`, select **This Firefox** and **Load Temporary Add-on**, then choose the upload ZIP. For local compatibility testing on Firefox 128 through 139, build the temporary archive with `python tools/pack_crx.py --firefox-test dist/wdm-extension-firefox-test.zip`. Test the store package separately to see the install-time permissions and data prompt. [Firefox permission testing](https://extensionworkshop.com/documentation/develop/test-permission-requests/)
 
 ### Upload files
 
-- Package: `dist/wdm-extension-chrome.zip` or the equivalent versioned release artifact
+- Package: `dist/wdm-extension-chrome-webstore-upload.zip` or the equivalent versioned release artifact
 - Store icon: `extension/icons/i128.png`
 - Screenshot: `dist/cws_screenshot.png` (1280×800)
 
@@ -90,9 +89,7 @@ This extension has one purpose: sending download jobs (URLs, filenames, cookies 
 
 **Remote code**: No — all code ships in the package.
 
-**Privacy policy URL**: needs a public URL. Options:
-- If you push this repo public: `https://github.com/<you>/WDM/blob/main/PRIVACY.md` (already written)
-- Or paste PRIVACY.md into a public GitHub Gist and use that URL — works immediately.
+**Privacy policy URL**: https://github.com/irisXDR/WDM/blob/master/PRIVACY.md
 
 ## Distribution
 

@@ -25,6 +25,7 @@ import base64
 import hashlib
 import io
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -65,7 +66,7 @@ class PackageTest(unittest.TestCase):
             src = Path(pack_crx.SRC)
             license_text = (Path(pack_crx.ROOT) / "LICENSE").read_bytes()
             shared = json.loads((src / "manifest.json").read_text(encoding="utf-8"))
-            for flag in ["--chrome-upload", "--firefox-upload", "--firefox-test"]:
+            for flag in ["--chrome-upload", "--chromium-unpacked", "--firefox-upload", "--firefox-test"]:
                 with self.subTest(flag=flag):
                     archive_path = root / f"{flag[2:]}.zip"
                     subprocess.run([sys.executable, str(script), flag, str(archive_path)],
@@ -79,10 +80,15 @@ class PackageTest(unittest.TestCase):
                         manifest = json.loads(archive.read("manifest.json"))
                         self.assertEqual(manifest["version"], shared["version"])
                         self.assertIn("nativeMessaging", manifest["permissions"])
-                        if flag == "--chrome-upload":
-                            # The Web Store rejects the key field — the store
-                            # assigns its own extension ID at first upload.
-                            self.assertNotIn("key", manifest)
+                        if flag in ("--chrome-upload", "--chromium-unpacked"):
+                            if flag == "--chrome-upload":
+                                self.assertNotIn("key", manifest)
+                            else:
+                                self.assertEqual(manifest["key"], shared["key"])
+                                public_key = base64.b64decode(manifest["key"], validate=True)
+                                digest = hashlib.sha256(public_key).hexdigest()[:32]
+                                extension_id = digest.translate(str.maketrans("0123456789abcdef", "abcdefghijklmnop"))
+                                self.assertEqual(extension_id, "gbkjljobngjhhhnbkaefkogkjclifkha")
                             self.assertEqual(manifest["background"], {"service_worker": "background.js"})
                             self.assertNotIn("webRequestBlocking", manifest["permissions"])
                             self.assertNotIn("browser_specific_settings", manifest)
@@ -98,6 +104,37 @@ class PackageTest(unittest.TestCase):
                                 "required": ["browsingActivity", "websiteActivity", "websiteContent"],
                             })
                         self.assertEqual(archive.read("background.js"), (src / "background.js").read_bytes())
+
+    def test_store_unpacked_rejects_missing_or_unrelated_key(self):
+        script = Path(pack_crx.__file__).resolve()
+        manifest_file = Path(pack_crx.SRC) / "manifest.json"
+        legacy_key = json.loads(manifest_file.read_text(encoding="utf-8"))["key"]
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp) / "store-unpacked.zip"
+            for key, message in [("", "Set WDM_CWS_PUBLIC_KEY"),
+                                 ("not base64!", "must be the base64 body"),
+                                 (legacy_key, "not iebehahadffajpchhejjmpcbbolemjph")]:
+                with self.subTest(message=message):
+                    result = subprocess.run(
+                        [sys.executable, str(script), "--chrome-store-unpacked", str(output)],
+                        env={**os.environ, "WDM_CWS_PUBLIC_KEY": key},
+                        capture_output=True, text=True,
+                    )
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(message, result.stderr)
+                    self.assertFalse(output.exists())
+
+    def test_store_unpacked_embeds_the_validated_public_key(self):
+        manifest_file = Path(pack_crx.SRC) / "manifest.json"
+        legacy_key = json.loads(manifest_file.read_text(encoding="utf-8"))["key"]
+        # The fixture has a known ID; the actual Store key is configured for release.
+        with patch.object(pack_crx, "CHROME_STORE_ID", "gbkjljobngjhhhnbkaefkogkjclifkha"):
+            result = json.loads(pack_crx.chrome_store_unpacked_manifest(
+                str(manifest_file), public_key="\n ".join([legacy_key[:64], legacy_key[64:]])
+            ))
+        self.assertEqual(result["key"], legacy_key)
+        self.assertEqual(result["background"], {"service_worker": "background.js"})
+        self.assertNotIn("browser_specific_settings", result)
 
     def test_signature_and_payload(self):
         with tempfile.TemporaryDirectory() as tmp:

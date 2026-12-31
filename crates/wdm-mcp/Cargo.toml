@@ -22,7 +22,7 @@
 
 [package]
 name = "wdm-mcp"
-version = "0.9.0"
+version = "0.9.1"
 license = "AGPL-3.0-or-later"
 edition = "2021"
 description = "WDM - Web Download Manager: MCP server for AI agents"

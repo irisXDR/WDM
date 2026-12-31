@@ -88,6 +88,7 @@ struct PendingOpen {
 
 pub struct AddUrl {
     preset: Option<NewDownload>,
+    prefill_url: String,
     /// Category names and directories in combo order.
     cat_names: Vec<String>,
     cat_dirs: Vec<String>,
@@ -112,11 +113,17 @@ impl AddUrl {
         Self::with_fetch(preset, std::sync::Arc::new(wdm::engine::zip_listing))
     }
 
+    pub(super) fn with_prefill_url(mut self, url: &str) -> Self {
+        self.prefill_url = url.to_owned();
+        self
+    }
+
     /// Test seam: a preview fetch that never reaches the network.
     pub fn with_fetch(preset: Option<NewDownload>, fetch: ZipFetch) -> Self {
         let (ztx, zrx) = channel();
         AddUrl {
             preset,
+            prefill_url: String::new(),
             cat_names: vec![],
             cat_dirs: vec![],
             caption_language: DesktopLanguage::default(),
@@ -317,7 +324,7 @@ impl DialogLogic for AddUrl {
             .preset
             .as_ref()
             .map(|p| p.url.clone())
-            .unwrap_or_default();
+            .unwrap_or_else(|| self.prefill_url.clone());
         d.set_txt(1007, &url);
         if let Some(req) = &self.preset {
             self.prepared = core
@@ -326,7 +333,7 @@ impl DialogLogic for AddUrl {
         }
         // No filename guess while the URL box is empty, or it shows a
         // phantom "index.html" before anything is entered.
-        self.def_name = self
+        let def_name = self
             .preset
             .as_ref()
             .and_then(|p| p.filename.clone())
@@ -334,9 +341,12 @@ impl DialogLogic for AddUrl {
             .map(|f| util::download_filename(&f))
             .or_else(|| (!url.is_empty()).then(|| util::filename_from_url(&url)))
             .unwrap_or_default();
+        if self.preset.is_some() {
+            self.def_name.clone_from(&def_name);
+        }
 
         let (names, dirs, sel) =
-            appcore::add::add_cat_snapshot(&core.settings, &url, &self.def_name);
+            appcore::add::add_cat_snapshot(&core.settings, &url, &def_name);
         self.cat_names = names;
         self.cat_dirs = dirs;
         for n in &self.cat_names {
@@ -352,14 +362,14 @@ impl DialogLogic for AddUrl {
         );
         // Save-As combo: dir for each category plus the default name.
         for dir in &self.cat_dirs {
-            d.combo_add(1008, &join_dir_name(dir, &self.def_name));
+            d.combo_add(1008, &join_dir_name(dir, &def_name));
         }
         d.combo_sel(1008, sel as i32);
         d.set_txt(1815, &self.cat_dirs.get(sel).cloned().unwrap_or_default());
         if let Some(preset) = &self.preset {
             if let Some(dir) = &preset.save_dir {
                 let dir = dir.to_string_lossy();
-                d.set_txt(1008, &join_dir_name(&dir, &self.def_name));
+                d.set_txt(1008, &join_dir_name(&dir, &def_name));
                 d.set_txt(1815, &dir);
                 self.dirty = true;
             }
@@ -379,7 +389,7 @@ impl DialogLogic for AddUrl {
                 .min(crate::dlgrt::du_px_y(c.h))
                 .max(1) as u32
         });
-        if let Some((w, h, rgba)) = wdm::platform::sys::file_type_icon(&self.def_name, side) {
+        if let Some((w, h, rgba)) = wdm::platform::sys::file_type_icon(&def_name, side) {
             d.set_icon_image(1094, w, h, rgba);
         }
         // Remember unchecked: the dir field previews the category's folder
@@ -574,7 +584,8 @@ impl DialogLogic for AddUrl {
             if self.prepared.as_ref().is_some_and(|(old, _)| old != &url) {
                 self.prepared = None;
             }
-            if self.prepared.is_none() && self.preset.is_none() {
+            // Clipboard text is only a suggestion; don't prefetch it before an edit.
+            if self.prepared.is_none() && self.preset.is_none() && url != self.prefill_url {
                 match &self.edited_url {
                     Some((old, since)) if old == &url => {
                         if since.elapsed() >= std::time::Duration::from_millis(650) {

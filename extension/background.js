@@ -372,7 +372,7 @@ if (chrome.action && chrome.action.onClicked) {
         paintTab(tab.id);
         updateDnr();
         // The page's panel follows the switch.
-        try { chrome.tabs.sendMessage(tab.id, { wdm: "media_found" }); } catch (e) { /* no frame */ }
+        notifyPanel(tab.id);
     });
 }
 chrome.tabs.onRemoved.addListener((t) => { if (disabledTabs.delete(t)) updateDnr(); });
@@ -451,13 +451,17 @@ function autoCaptureFromPlayer(tabId, entry) {
         });
     });
 }
+function notifyPanel(tabId) {
+    try { chrome.tabs.sendMessage(tabId, { wdm: "media_found" }, () => void chrome.runtime.lastError); } catch (e) { /* no frame */ }
+}
+
 // Wake the page's panel when a stream turns up (at most once a second).
 const panelPokes = new Map();
 function pokePanel(tabId) {
     const t = panelPokes.get(tabId) || 0;
     if (Date.now() - t < 1000) return;
     panelPokes.set(tabId, Date.now());
-    try { chrome.tabs.sendMessage(tabId, { wdm: "media_found" }); } catch (e) { /* no frame */ }
+    notifyPanel(tabId);
 }
 
 // ------------------------------------------------------------ browser context

@@ -72,6 +72,17 @@ jobs:
             echo '::error::Configure the WDM_RELEASE_SIGNING_KEY Actions secret before releasing WDM.'
             exit 1
           fi
+      - name: Build Chromium unpacked archive with the Chrome Web Store ID
+        env:
+          WDM_CWS_PUBLIC_KEY: ${{ vars.WDM_CWS_PUBLIC_KEY }}
+        run: |
+          python3 tools/pack_crx.py --chrome-store-unpacked \
+            'dist/wdm-extension-${{ steps.ver.outputs.version }}-chromium-unpacked.zip'
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: chromium-unpacked
+          path: dist/*-chromium-unpacked.zip
+          if-no-files-found: error
 
   windows:
     needs: validate
@@ -100,9 +111,9 @@ jobs:
       - name: Verify extension packaging
         run: python tools/test_pack_crx.py
       - name: Build Chrome Web Store upload archive
-        run: python tools/pack_crx.py --chrome-upload dist/wdm-extension-${{ env.VERSION }}-chrome.zip
+        run: python tools/pack_crx.py --chrome-upload dist/wdm-extension-${{ env.VERSION }}-chrome-webstore-upload.zip
       - name: Build Firefox Add-ons upload archive
-        run: python tools/pack_crx.py --firefox-upload dist/wdm-extension-${{ env.VERSION }}-firefox.zip
+        run: python tools/pack_crx.py --firefox-upload dist/wdm-extension-${{ env.VERSION }}-firefox-addons-upload.zip
       - name: Sign browser extension
         shell: pwsh
         env:

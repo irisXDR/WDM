@@ -538,10 +538,7 @@ pub fn run() -> eframe::Result<()> {
         }
         startup::Mode::InstallHost { extra_id } => {
             let browsers = wdm::store::load_settings().browsers;
-            let mut ids: Vec<&str> = vec![platform::nm::EXT_ID];
-            if let Some(id) = extra_id {
-                ids.push(id);
-            }
+            let ids = platform::nm::native_host_ids(extra_id.as_deref());
             match platform::nm::install_native_host(&ids, &browsers) {
                 Ok(_) => eprintln!("native host installed"),
                 Err(e) => eprintln!("install failed: {}", e),

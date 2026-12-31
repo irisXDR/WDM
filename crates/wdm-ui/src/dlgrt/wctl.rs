@@ -453,39 +453,6 @@ pub fn push_button(
     truncated
 }
 
-/// White tick of a checked Win11 check box (alpha over the accent),
-/// box-relative at 144 dpi.
-const TICK: [(u8, u8, u8); 19] = [
-    (13, 7, 48),
-    (14, 7, 207),
-    (12, 8, 48),
-    (13, 8, 223),
-    (14, 8, 48),
-    (11, 9, 48),
-    (12, 9, 223),
-    (13, 9, 48),
-    (5, 10, 207),
-    (6, 10, 48),
-    (10, 10, 48),
-    (11, 10, 223),
-    (12, 10, 48),
-    (5, 11, 48),
-    (6, 11, 223),
-    (7, 11, 48),
-    (9, 11, 48),
-    (10, 11, 223),
-    (11, 11, 48),
-];
-const TICK2: [(u8, u8, u8); 6] = [
-    (6, 12, 48),
-    (7, 12, 223),
-    (8, 12, 95),
-    (9, 12, 223),
-    (10, 12, 48),
-    (7, 13, 48),
-];
-const TICK3: [(u8, u8, u8); 2] = [(8, 13, 223), (9, 13, 48)];
-
 /// Check-box glyph (20px at 144 dpi) at `b.min`.
 pub fn check_glyph(p: &egui::Painter, b: Rect, checked: bool, enabled: bool, bg: Color32) {
     check_glyph_reveal(p, b, checked, enabled, bg, 1.0);
@@ -501,17 +468,17 @@ fn check_glyph_reveal(p: &egui::Painter, b: Rect, checked: bool, enabled: bool, 
             Color32::from_rgb(0xA0, 0xA0, 0xA0)
         };
         rounded_solid(p, b, 4.0, bg, acc);
-        let sc = b.width() / 20.0;
-        for &(x, y, a) in TICK.iter().chain(TICK2.iter()).chain(TICK3.iter()) {
-            let reveal = (tick * 10.0 - f32::from(x - 5)).clamp(0.0, 1.0);
-            if reveal == 0.0 { continue; }
-            let c = mix(acc, Color32::WHITE, a as f32 * reveal / 255.0);
-            win32m::dot(
-                p,
-                b.min.x + (x as f32 * sc).round(),
-                b.min.y + (y as f32 * sc).round(),
-                c,
-            );
+        if tick > 0.0 {
+            let sc = b.width() / 20.0;
+            let point = |x, y| b.min + Vec2::new(x, y) * sc;
+            let mut clip = b;
+            if tick < 1.0 {
+                clip.max.x = b.min.x + (4.0 + 12.0 * tick) * sc;
+            }
+            p.with_clip_rect(clip).add(egui::Shape::line(
+                vec![point(5.5, 10.5), point(8.5, 13.5), point(14.5, 7.5)],
+                egui::Stroke::new((2.2 * sc).max(1.5), Color32::WHITE),
+            ));
         }
     } else {
         let (edge, fill) = if enabled {

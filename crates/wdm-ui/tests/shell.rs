@@ -568,6 +568,24 @@ fn args(v: &[&str]) -> Vec<String> {
 }
 
 #[test]
+fn manual_native_host_registration_keeps_official_origins() {
+    use wdm::platform::nm::{chromium_manifest, native_host_ids};
+    let crx = "gbkjljobngjhhhnbkaefkogkjclifkha";
+    let store = "iebehahadffajpchhejjmpcbbolemjph";
+    let custom = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    for (extra, expected) in [
+        (None, vec![crx, store]),
+        (Some(store), vec![crx, store]),
+        (Some(custom), vec![crx, store, custom]),
+    ] {
+        let ids = native_host_ids(extra);
+        let manifest = chromium_manifest(std::path::Path::new("wdm"), &ids);
+        let expected: Vec<_> = expected.iter().map(|id| format!("chrome-extension://{id}/")).collect();
+        assert_eq!(manifest["allowed_origins"], serde_json::json!(expected));
+    }
+}
+
+#[test]
 fn cli_parse_table() {
     for argv in [
         args(&["/n", "/select", "my,file.zip"]),

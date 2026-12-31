@@ -803,6 +803,15 @@ fn shortcut_text(bytes: &[u8], mac_bookmark: bool) -> Option<String> {
         .map(str::to_owned)
 }
 
+/// One complete clipboard URL for the manual Add URL dialog, not a batch import.
+pub fn clipboard_download_url(text: &str) -> Option<&str> {
+    let address = text.trim();
+    if address.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return None;
+    }
+    util::download_url(address).map(|_| address)
+}
+
 /// Parse dropped/pasted text — .url INI ("URL=") or bare http(s)/ftp
 /// links — into candidate URLs. Caps at 100 per call so a dragged
 /// 40 MB log file can't flood the list.

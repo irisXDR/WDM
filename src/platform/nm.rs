@@ -57,6 +57,15 @@ pub const EXT_ID_CWS: &str = "iebehahadffajpchhejjmpcbbolemjph";
 #[cfg(not(windows))]
 pub const EXT_IDS: &[&str] = &[EXT_ID, EXT_ID_CWS];
 
+/// The default allowlist plus an optional development extension ID.
+pub fn native_host_ids(extra_id: Option<&str>) -> Vec<&str> {
+    let mut ids = EXT_IDS.to_vec();
+    if let Some(id) = extra_id.filter(|id| !EXT_IDS.contains(id)) {
+        ids.push(id);
+    }
+    ids
+}
+
 /// The OS a plan targets, passed in explicitly so plans are testable from
 /// any host.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
