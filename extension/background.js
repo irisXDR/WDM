@@ -470,17 +470,39 @@ function pokePanel(tabId) {
 // Which domain's jar a media URL needs. Session-bound CDNs keep the
 // session on the page domain — YouTube's cookies live on youtube.com
 // but must reach googlevideo.com requests (mirrors the app's
-// media_family rule in engine.rs).
-function cookieScope(url) {
-    if (/(^|\.)(googlevideo\.com|youtubei\.com|ytimg\.com|ggpht\.com)$/.test(hostOf(url)))
+// media_family rule in engine.rs). Keep this list vendor-exact: widening
+// it would leak a logged-in page's cookies to an unrelated embedded host.
+const hostIs = (host, re) => re.test(host || "");
+function cookieScope(url, referer) {
+    const h = hostOf(url), r = hostOf(referer || "");
+    if (hostIs(h, /(^|\.)(googlevideo\.com|youtubei\.com|ytimg\.com|ggpht\.com)$/i))
         return "https://www.youtube.com/";
+    if (hostIs(h, /(^|\.)twimg\.com$/i))
+        return hostIs(r, /(^|\.)twitter\.com$/i) ? "https://twitter.com/" : "https://x.com/";
+    if (hostIs(h, /(^|\.)(redd\.it|redditstatic\.com)$/i))
+        return hostIs(r, /(^|\.)redditmedia\.com$/i) ? "https://www.redditmedia.com/" : "https://www.reddit.com/";
+    if (hostIs(h, /(^|\.)cdninstagram\.com$/i)) return "https://www.instagram.com/";
+    if (hostIs(h, /(^|\.)fbcdn\.net$/i)) {
+        if (hostIs(r, /(^|\.)workplace\.com$/i)) return "https://www.workplace.com/";
+        if (hostIs(r, /(^|\.)instagram\.com$/i)) return "https://www.instagram.com/";
+        return "https://www.facebook.com/";
+    }
+    if (hostIs(h, /(^|\.)(tiktokcdn\.com|tiktokcdn-us\.com|tiktokd\.net|tiktokd\.org|ttlivecdn\.com|muscdn\.com|tiktokv\.com)$/i))
+        return "https://www.tiktok.com/";
+    if (hostIs(h, /(^|\.)dmcdn\.net$/i)) return "https://www.dailymotion.com/";
+    if (hostIs(h, /(^|\.)vimeocdn\.com$/i)) return "https://vimeo.com/";
+    if (hostIs(h, /(^|\.)(vk-cdn\.net|vkusercdn\.com|userapi\.com)$/i)) return "https://vk.com/";
+    if (hostIs(h, /(^|\.)(okcdn\.ru|mycdn\.me)$/i)) return "https://ok.ru/";
+    if (hostIs(h, /(^|\.)(rumble\.cloud|rmbl\.ws)$/i)) return "https://rumble.com/";
+    if (hostIs(h, /(^|\.)(sndcdn\.com|soundcloud\.cloud)$/i)) return "https://soundcloud.com/";
+    if (hostIs(h, /(^|\.)pinimg\.com$/i)) return "https://www.pinterest.com/";
     return url;
 }
 // The browser's cookies FOR `url` (YouTube media maps to youtube.com),
 // with `cookie_url` naming whose jar it is: the app confines those
 // cookies to the captured host or its associated media hosts.
-function pageCtx(url, cb) {
-    const out = { user_agent: navigator.userAgent, cookie_url: cookieScope(url) };
+function pageCtx(url, cb, referer) {
+    const out = { user_agent: navigator.userAgent, cookie_url: cookieScope(url, referer) };
     try {
         chrome.cookies.getAll({ url: out.cookie_url }, (cs) => {
             if (!chrome.runtime.lastError && cs && cs.length) {
@@ -825,7 +847,7 @@ function handOff(item, info) {
             }, 45e3); // the app's add path persists state on the UI
             // thread — a 4s timeout let the browser download proceed
             // AFTER the app had already accepted it (WDM-012)
-        });
+        }, item.referrer);
     });
 }
 
@@ -1647,7 +1669,7 @@ function ladderFor(m, cb) {
             }
             for (const respond of pending.waiters) respond(rows, protectedStream);
         }, 25e3);
-    });
+    }, m.referer);
 }
 function expandLadders(list, cb) {
     const out = [];
@@ -1772,44 +1794,57 @@ function expandLadders(list, cb) {
 // Pages whose players build their streams from page data — the app's
 // site extractors (crate::sites) read them: Vimeo/Dailymotion from
 // their own config, the signed-in sites from this page's HTML.
-const SITE_RE = /(^|\.)(vimeo\.com|dailymotion\.com|dai\.ly|facebook\.com|fb\.watch|workplace\.com|instagram\.com|vk\.com|vk\.ru|vkvideo\.ru|ok\.ru)$/i;
-const PAGE_HTML_RE = /(^|\.)(facebook\.com|fb\.watch|workplace\.com|instagram\.com|vk\.com|vk\.ru|vkvideo\.ru|ok\.ru)$/i;
+const SITE_RE = /(^|\.)(vimeo\.com|dailymotion\.com|dai\.ly|facebook\.com|fb\.watch|workplace\.com|instagram\.com|vk\.com|vk\.ru|vkvideo\.ru|ok\.ru|x\.com|twitter\.com|reddit\.com|redditmedia\.com|tiktok\.com|tiktokv\.com|twitch\.tv|streamable\.com|rumble\.com|soundcloud\.com|bitchute\.com)$/i;
+const PAGE_HTML_RE = /(^|\.)(facebook\.com|fb\.watch|workplace\.com|instagram\.com|vk\.com|vk\.ru|vkvideo\.ru|ok\.ru|x\.com|twitter\.com|reddit\.com|redditmedia\.com|tiktok\.com|tiktokv\.com|rumble\.com)$/i;
+const PINTEREST_RE = /(^|\.)pinterest\.[a-z0-9.-]+$/i;
 const SITE_CACHE = new Map(); // page url -> {at, rows}
 function siteMedia(tabId, tabUrl, cb, frame) {
     let host = "";
     try { host = new URL(tabUrl).hostname; } catch (e) { return cb([]); }
-    if (!SITE_RE.test(host)) return cb([]);
+    if (!SITE_RE.test(host) && !PINTEREST_RE.test(host)) return cb([]);
     const hit = SITE_CACHE.get(tabUrl);
     if (hit && Date.now() - hit.at < 60000) return cb(hit.rows);
-    const ask = (html) => {
-        sendToApp({ cmd: "site_media", page: tabUrl, html: html || undefined }, (r) => {
-            const rows = [];
-            for (const x of (r && r.ok && r.rows) || []) {
-                const row = { url: x.url, label: x.label, referer: tabUrl, site: true };
-                if (x.kind === "hls") row.mime = "application/vnd.apple.mpegurl";
-                else if (x.kind === "dash") row.mime = "application/dash+xml";
-                else if (x.kind === "subtitle") {
-                    row.mime = "text/vtt";
-                    row.subtitle = true;
-                    row.lang = x.lang || "";
-                    row.filename = (x.lang ? "." + x.lang : "") + ".vtt";
-                } else {
-                    row.mime = "video/mp4";
-                    row.height = x.height || 0;
+    pageCtx(tabUrl, (ctx) => {
+        const ask = (html) => {
+            sendToApp({
+                cmd: "site_media", page: tabUrl, html: html || undefined,
+                cookies: ctx.cookies, cookie_url: ctx.cookie_url, user_agent: ctx.user_agent,
+            }, (r) => {
+                const rows = [];
+                for (const x of (r && r.ok && r.rows) || []) {
+                    const row = { url: x.url, label: x.label, referer: tabUrl, site: true };
+                    if (x.kind === "hls") row.mime = "application/vnd.apple.mpegurl";
+                    else if (x.kind === "dash") row.mime = "application/dash+xml";
+                    else if (x.kind === "webm") row.mime = "video/webm";
+                    else if (x.kind === "mp3") row.mime = "audio/mpeg";
+                    else if (x.kind === "m4a") row.mime = "audio/mp4";
+                    else if (x.kind === "opus") row.mime = "audio/ogg";
+                    else if (x.kind === "audio") row.mime = "application/octet-stream";
+                    else if (x.kind === "subtitle") {
+                        let subExt = "vtt";
+                        try { subExt = (new URL(x.url).pathname.match(/\.([a-z0-9]+)$/i)?.[1] || subExt).toLowerCase(); } catch (e) { /* keep vtt */ }
+                        row.mime = subExt === "srt" ? "application/x-subrip" : subExt === "vtt" ? "text/vtt" : "text/plain";
+                        row.subtitle = true;
+                        row.lang = x.lang || "";
+                        row.filename = (x.lang ? "." + x.lang : "") + "." + subExt;
+                    } else {
+                        row.mime = "video/mp4";
+                        row.height = x.height || 0;
+                    }
+                    rows.push(row);
                 }
-                rows.push(row);
-            }
-            if (rows.length) SITE_CACHE.set(tabUrl, { at: Date.now(), rows });
-            cb(rows);
-        }, 30e3);
-    };
-    if (!PAGE_HTML_RE.test(host) || !tabId) return ask(null);
-    try {
-        chrome.tabs.sendMessage(tabId, { wdm: "page_html" }, { frameId: frame?.frameId || 0 }, (r) => {
-            if (chrome.runtime.lastError) return ask(null);
-            ask(r && r.html);
-        });
-    } catch (e) { ask(null); }
+                if (rows.length) SITE_CACHE.set(tabUrl, { at: Date.now(), rows });
+                cb(rows);
+            }, 30e3);
+        };
+        if (!PAGE_HTML_RE.test(host) || !tabId) return ask(null);
+        try {
+            chrome.tabs.sendMessage(tabId, { wdm: "page_html" }, { frameId: frame?.frameId || 0 }, (r) => {
+                if (chrome.runtime.lastError) return ask(null);
+                ask(r && r.html);
+            });
+        } catch (e) { ask(null); }
+    });
 }
 
 // The candidate list a tab's UI should see, after the download-panel
@@ -1882,7 +1917,7 @@ function grabPair(videoUrl, audioUrl, referer, filename, done) {
             lastHostOk = !!r; updateBadge(lastHostOk);
             if (done) done(!!(r && r.ok));
         });
-    });
+    }, referer);
 }
 
 // ------------------------------------------------------------------ media sniff
@@ -2096,15 +2131,17 @@ function grab(url, referer, filename, done, variant, desc) {
             lastHostOk = !!r; updateBadge(lastHostOk);
             if (done) done(!!(r && r.ok), !!r);
         });
-    });
+    }, referer);
 }
 function grabSabr(tabId, frame, page, variant, title, reply = () => {}) {
     const row = ytSabrRows(page, tabId, frame).find((r) => r.variant === variant);
     if (!row) return reply({ ok: false, err: "Play the video in this tab to refresh its download address" });
-    sendToApp({ cmd: "add", url: row.url, referer: page, filename: rowFileName(row.filename, title),
-        start: true, sabr: row.sabr, yt_vid: ytVideoId(page), proxy: browserProxy || undefined,
-        user_agent: typeof navigator === "object" ? navigator.userAgent : undefined,
-    }, (r) => reply(r || { ok: false, err: nativeErr || "app unreachable" }));
+    pageCtx(row.url, (ctx) => {
+        sendToApp({ cmd: "add", url: row.url, referer: page, filename: rowFileName(row.filename, title),
+            start: true, sabr: row.sabr, yt_vid: ytVideoId(page), proxy: browserProxy || undefined,
+            cookies: ctx.cookies, cookie_url: ctx.cookie_url, user_agent: ctx.user_agent,
+        }, (r) => reply(r || { ok: false, err: nativeErr || "app unreachable" }));
+    }, page);
 }
 
 // Send a link list to the app's "Download all links" dialog.
@@ -2306,7 +2343,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
                 const off = disabledTabs.has(t.id);
                 const excluded = hostListed(host, p.exceptions) || hostListed(hostOf(t.url || ""), p.exceptions);
                 const list = mediaSorted(t.id, playerFrame).filter((m) => panelAllows(m, r));
-                const reads = !!ytVideoId(page) || SITE_RE.test(host);
+                const reads = !!ytVideoId(page) || SITE_RE.test(host) || PINTEREST_RE.test(host);
                 if (off || excluded) { reply({ show: false }); return; }
                 expandLadders(list, (rows, blocked) => {
                     const allowed = rows.filter((m) => panelAllows(m, r));

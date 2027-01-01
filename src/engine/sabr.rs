@@ -24,8 +24,8 @@
 //! Field numbers refer to the public googlevideo protocol descriptions.
 
 use super::{
-    agent_for_item, check_ctl, io_err, retry_wait, wait_sliced, EngOpts, Engine, EngineEvent,
-    RunErr, TaskCtl, CHUNK,
+    agent_for_item, check_ctl, io_err, item_headers, retry_wait, wait_sliced, EngOpts, Engine,
+    EngineEvent, RunErr, TaskCtl, CHUNK,
 };
 use crate::model::{DLState, DownloadItem};
 use serde::{Deserialize, Serialize};
@@ -724,14 +724,11 @@ pub(super) fn download(
         &base,
         (client, &version),
         |url, body| {
-            let request = agent
-                .post(url)
+            let request = item_headers(agent.post(url), item, url, opts)
                 .set("Content-Type", "application/x-protobuf")
                 .set("Accept", MIME)
-                .set("Accept-Encoding", "identity")
                 .set("Origin", "https://www.youtube.com")
-                .set("Referer", "https://www.youtube.com/")
-                .set("User-Agent", item.user_agent.as_deref().unwrap_or(&opts.ua));
+                .set("Referer", "https://www.youtube.com/");
             let response = request.send_bytes(body).map_err(|e| match e {
                 ureq::Error::Status(401 | 403, _) => RequestError {
                     message: "YouTube declined playback. Reopen the video and select the same format to refresh it".into(),

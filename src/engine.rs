@@ -1081,9 +1081,11 @@ impl Engine {
                 status: "Downloading".into(),
             });
 
-            assembled = info.hls
-                || info.dash
-                || util::host_of(&info.final_url).ends_with("googlevideo.com");
+            // Range-windowed googlevideo responses are still one immutable
+            // file: fetching them in pieces must not trigger the stream
+            // remux/normalization path. true stream assemblies set this in
+            // their own branches below.
+            assembled = stream_assembled(&info);
             res = if let Some(kind) = legacy {
                 assembled = true;
                 self.run_legacy_media(
@@ -1665,12 +1667,19 @@ impl Engine {
         };
         // The post-redirect target, swapped when a signed link expires.
         let mut cur = info.final_url.clone();
+        let mut cur_mint_start: Option<u64> = Some(0);
+        // visionOS normally needs no playback windows, but a refusal from
+        // the object itself flips that object into the windowed fallback.
+        let mut windowed = yt_chunk(&cur).is_some();
+        let mut negotiated_end: Option<u64> = None;
+        let mut window_miss_pos = u64::MAX;
+        let mut window_misses = 0u32;
         'reconnect: loop {
             phase.store(seg_phase::CONNECT, Ordering::Relaxed);
             emit_phase(seg_phase::CONNECT, pos);
             // googlevideo's windowed signed URLs reject plain and
             // open-ended GETs: always send a closed range inside the mint
-            // window (~45 s of media per request). Otherwise ask for the
+            // window (~40 s of media per request). Otherwise ask for the
             // resume position even when the probe classified the server as
             // non-resumable: asking costs nothing — a server the probe
             // misread answers 206 and the bytes on disk survive, one that
@@ -1679,10 +1688,33 @@ impl Engine {
             // range, so a server that hard-fails range requests never
             // reaches this loop at all.
             let optimistic =
-                yt_chunk(&cur).is_none() && pos > 0 && !item.resumable && !no_resume_seen;
-            let rng = match yt_chunk(&cur) {
-                Some(w) => Some(format!("bytes={}-{}", pos, pos + w - 1)),
-                None => (pos > 0 && !no_resume_seen).then(|| format!("bytes={}-", pos)),
+                !windowed && pos > 0 && !item.resumable && !no_resume_seen;
+            if negotiated_end.is_some_and(|end| pos > end) {
+                negotiated_end = None;
+            }
+            let estimated_end = negotiated_end.or_else(|| {
+                windowed.then(|| yt_window_chunk(&cur)).flatten().map(|w| {
+                    pos.saturating_add(w).saturating_sub(1)
+                })
+            });
+            if windowed {
+                if let Some(end) = estimated_end {
+                    yt_rotate_window(
+                        item,
+                        &mut cur,
+                        &mut cur_mint_start,
+                        pos,
+                        end,
+                        opts,
+                        "single",
+                    );
+                }
+            }
+            let request_end = estimated_end;
+            let rng = if let Some(end) = request_end {
+                Some(format!("bytes={}-{}", pos, end))
+            } else {
+                (pos > 0 && !no_resume_seen).then(|| format!("bytes={}-", pos))
             };
             let ifr = rng.as_ref().and_then(|_| if_range_value(item, opts));
             phase.store(seg_phase::SEND_GET, Ordering::Relaxed);
@@ -1792,8 +1824,35 @@ impl Engine {
                         // googlevideo windows 403 at their boundary: re-mint a
                         // URL at the stalled byte position.
                         if matches!(e, ureq::Error::Status(403, _)) {
-                            if let Some(new) = yt_remint(item, &cur, pos, opts) {
+                            windowed = yt_window_chunk(&cur).is_some();
+                            let wanted_end = request_end.unwrap_or(pos);
+                            if window_miss_pos != pos {
+                                window_miss_pos = pos;
+                                window_misses = 0;
+                            }
+                            window_misses += 1;
+                            let negotiated = (window_misses > 1)
+                                .then(|| {
+                                    yt_negotiate_window(
+                                        item,
+                                        &cur,
+                                        pos,
+                                        wanted_end,
+                                        opts,
+                                    )
+                                })
+                                .flatten();
+                            let start = negotiated
+                                .is_none()
+                                .then(|| yt_window_start(&cur, pos))
+                                .flatten();
+                            if let Some((new, proven_end, minted_start)) = negotiated.or_else(|| {
+                                yt_remint_with_start(item, &cur, pos, opts, start)
+                                    .map(|new| (new, wanted_end, start))
+                            }) {
+                                cur_mint_start = minted_start.or(cur_mint_start);
                                 cur = new;
+                                negotiated_end = (proven_end != wanted_end).then_some(proven_end);
                                 tries += 1;
                                 if tries > opts.retries {
                                     return Err(RunErr::Msg(
@@ -1849,8 +1908,7 @@ impl Engine {
                         .into(),
                 ));
             }
-            let mut reader =
-                http_body::reader(resp, pos, yt_chunk(&cur).map(|w| pos.saturating_add(w - 1)))?;
+            let mut reader = http_body::reader(resp, pos, request_end)?;
             let mut buf = vec![0u8; CHUNK];
             let mut last_ev = Instant::now() - Duration::from_secs(1);
             let mut meter = RateMeter::new();
@@ -2991,6 +3049,15 @@ impl Engine {
         // The signed target all connections share, swapped for a fresh
         // redirect when the link expires mid-download.
         let refresh = Arc::new(Refresh::new(&info.final_url));
+        // Windowed googlevideo lanes mint positions on the stream's
+        // average byte timeline; no media index is needed for that model.
+        // Stall takeover duplicates the row under a second signed-media
+        // request. That is useful on ordinary file servers, but on
+        // googlevideo it doubles range-window mints and the replacement
+        // starts from the original mint family/state. A genuinely stuck
+        // read still fails through the normal timeout and retries in the
+        // worker that owns the window state.
+        let allow_takeover = yt_chunk(&info.final_url).is_none();
         let stop = Arc::new(AtomicBool::new(false));
         let paused = Arc::new(AtomicBool::new(false));
         let failed: Arc<Mutex<Option<RunErr>>> = Arc::new(Mutex::new(None));
@@ -3218,8 +3285,8 @@ impl Engine {
                 let mut g = table.lock().unwrap();
                 g.note_progress();
                 // A capped download sits still between grants: not a stall.
-                g.takeover =
-                    !(self.limiter.active() || ctl.item_lim.active() || self.quota.exhausted());
+                g.takeover = allow_takeover
+                    && !(self.limiter.active() || ctl.item_lim.active() || self.quota.exhausted());
                 g.snapshot()
             };
             let done = seg_snap
@@ -3740,6 +3807,14 @@ pub struct ProbeInfo {
     pub digest: Option<Arc<crate::digest::DigestAuth>>,
     /// The NTLM/Negotiate session the probe had to answer, if any.
     pub ntlm: Option<Arc<crate::ntlm::NtlmAuth>>,
+}
+
+/// Whether the bytes were produced by concatenating media stream pieces.
+/// A plain googlevideo object is false even though the transfer itself is
+/// sliced into authorized range windows: those ranges still describe one
+/// immutable file and must finish byte-for-byte intact.
+fn stream_assembled(info: &ProbeInfo) -> bool {
+    info.hls || info.dash
 }
 
 struct PairOutput {
@@ -4349,7 +4424,19 @@ pub fn probe(item: &DownloadItem, opts: &EngOpts) -> Result<ProbeInfo, RunErr> {
         }
         Some(segments.iter().find(|s| !s.done()).map_or(0, |s| s.pos))
     });
-    let range = resume_at.map_or_else(|| "bytes=0-".to_owned(), |pos| format!("bytes={pos}-{pos}"));
+    // googlevideo refuses open-ended ranges even inside a valid signed
+    // window. Its metadata probe needs only Content-Range, and the fallback
+    // probe already asks for byte zero; skip the guaranteed failed request.
+    let range = resume_at.map_or_else(
+        || {
+            if yt_chunk(&item.url).is_some() {
+                "bytes=0-0".to_owned()
+            } else {
+                "bytes=0-".to_owned()
+            }
+        },
+        |pos| format!("bytes={pos}-{pos}"),
+    );
     let mut head = call_follow(&item.url, post, |u, wants_post| {
         let req = if wants_post {
             agent_for_item(opts, item, u, false).post(u)
@@ -4490,10 +4577,11 @@ pub fn probe(item: &DownloadItem, opts: &EngOpts) -> Result<ProbeInfo, RunErr> {
             // keep the response and let the fetch stream its body instead of
             // POSTing twice. The probe GET's body is the file from byte 0
             // too, so the first connection streams it instead of asking again.
+            let tiny_metadata = range == "bytes=0-0" && resp.status() == 206;
             let keep = if post.is_some() {
                 final_url == item.url
             } else {
-                !via_head && !(ranged && resume_at.is_some())
+                !via_head && !(ranged && resume_at.is_some()) && !tiny_metadata
             };
             if keep && (200..300).contains(&resp.status()) && !((encoded || single) && ranged) {
                 pre = Some(resp);
@@ -4525,7 +4613,9 @@ pub fn probe(item: &DownloadItem, opts: &EngOpts) -> Result<ProbeInfo, RunErr> {
                     // A windowed googlevideo URL may 403 even bytes=0-0 on a
                     // stale mint: re-mint at the resume position and probe
                     // that instead.
-                    let retry = yt_remint(item, &item.url, item.downloaded, opts)
+                    let resume_pos = resume_at.unwrap_or(item.downloaded);
+                    let start = yt_window_start(&item.url, resume_pos);
+                    let retry = yt_remint_with_start(item, &item.url, resume_pos, opts, start)
                         .and_then(|u| ranged_probe(&u, &jar).ok())
                         // A signed address that expired: the one the browser
                         // started from redirects to a fresh one.
@@ -8577,10 +8667,36 @@ impl Engine {
             .map_err(io_err)?;
         let mut pos = f.seek(SeekFrom::End(0)).map_err(io_err)?;
         let mut cur = url.to_string();
+        let mut cur_mint_start: Option<u64> = Some(0);
+        // As in the parallel lanes, visionOS starts in ordinary ranged
+        // mode and flips into windows only if the object itself refuses.
+        let mut windowed = yt_chunk(&cur).is_some();
+        let mut negotiated_end: Option<u64> = None;
+        let mut window_miss_pos = u64::MAX;
+        let mut window_misses = 0u32;
         let mut tries = 0u32;
         loop {
             check_ctl(ctl)?;
-            let end = pos + yt_chunk(&cur).unwrap_or(8 << 20) - 1;
+            if negotiated_end.is_some_and(|end| pos > end) {
+                negotiated_end = None;
+            }
+            let estimated_end = windowed
+                .then(|| yt_window_chunk(&cur))
+                .flatten()
+                .map(|w| pos.saturating_add(w).saturating_sub(1))
+                .unwrap_or_else(|| pos + (8 << 20) - 1);
+            if windowed {
+                yt_rotate_window(
+                    item,
+                    &mut cur,
+                    &mut cur_mint_start,
+                    pos,
+                    estimated_end,
+                    opts,
+                    "media",
+                );
+            }
+            let end = negotiated_end.unwrap_or(estimated_end);
             let rng = format!("bytes={}-{}", pos, end);
             match call_follow(&cur, None, |u, _| {
                 item_headers(
@@ -8661,9 +8777,32 @@ impl Engine {
                 Err(CallErr::Http(ureq::Error::Status(416, _))) if pos > 0 => break,
                 Err(CallErr::Http(e)) => {
                     if matches!(e, ureq::Error::Status(403, _)) {
+                        windowed = yt_window_chunk(&cur).is_some();
                         trace_forbidden(item, "media", pos, Some(&rng));
-                        if let Some(new) = yt_remint(item, &cur, pos, opts) {
+                        if window_miss_pos != pos {
+                            window_miss_pos = pos;
+                            window_misses = 0;
+                        }
+                        window_misses += 1;
+                        // If the byte-linear estimate is still wrong,
+                        // negotiate once instead of re-minting the same bad
+                        // start until the retry budget is gone.
+                        let negotiated = (window_misses > 1)
+                            .then(|| {
+                                yt_negotiate_window(item, &cur, pos, end, opts)
+                            })
+                            .flatten();
+                        let start = negotiated
+                            .is_none()
+                            .then(|| yt_window_start(&cur, pos))
+                            .flatten();
+                        if let Some((new, proven_end, minted_start)) = negotiated.or_else(|| {
+                            yt_remint_with_start(item, &cur, pos, opts, start)
+                                .map(|new| (new, end, start))
+                        }) {
+                            cur_mint_start = minted_start.or(cur_mint_start);
                             cur = new;
+                            negotiated_end = (proven_end != end).then_some(proven_end);
                             tries += 1;
                             if tries > opts.retries {
                                 return Err(RunErr::Msg("the download link keeps expiring".into()));
@@ -8790,6 +8929,15 @@ fn segment_download(
     // segment carries its own re-minted target once the shared one 403s
     // (each position needs its own window, so `refresh` can't be shared).
     let mut cur_own: Option<String> = None;
+    // URLs handed in by the probe/player start at media time zero. Once a
+    // lane re-mints, this tracks the integer startTimeSecs actually used.
+    let mut cur_mint_start: Option<u64> = Some(0);
+    // Usually false for visionOS. If its object nevertheless answers 403,
+    // this lane adopts the byte-linear windowed fallback from then on.
+    let mut windowed = yt_chunk(&refresh.current()).is_some();
+    let mut negotiated_end: Option<u64> = None;
+    let mut window_miss_pos = u64::MAX;
+    let mut window_misses = 0u32;
     while pos <= end() && !stop.load(Ordering::Relaxed) {
         if gone.load(Ordering::Relaxed) {
             return Ok(SegEnd::Replaced);
@@ -8797,15 +8945,36 @@ fn segment_download(
         phase.store(seg_phase::CONNECT, Ordering::Relaxed);
         // The current signed target; it can change between reconnects when
         // another worker refreshed an expired link.
-        let cur = cur_own.clone().unwrap_or_else(|| refresh.current());
+        let mut cur = cur_own.clone().unwrap_or_else(|| refresh.current());
         // The request rebuilds per (re)connect AND per redirect hop, so an
         // Options proxy change reaches a running download on its next
         // request, and Proxy-Authorization never rides a retained header into
         // a TLS tunnel. googlevideo additionally demands the request END
-        // inside the minted window: clamp to ~45 s of media per request.
-        let req_end = yt_chunk(&cur)
+        // inside the minted window: clamp to ~40 s of media per request.
+        if negotiated_end.is_some_and(|end| pos > end) {
+            negotiated_end = None;
+        }
+        let estimated_end = windowed
+            .then(|| yt_window_chunk(&cur))
+            .flatten()
             .map(|w| end().min(pos.saturating_add(w).saturating_sub(1)))
             .unwrap_or_else(end);
+        if windowed {
+            let before = cur.clone();
+            yt_rotate_window(
+                item,
+                &mut cur,
+                &mut cur_mint_start,
+                pos,
+                estimated_end,
+                opts,
+                &format!("seg {label}"),
+            );
+            if cur != before {
+                cur_own = Some(cur.clone());
+            }
+        }
+        let req_end = negotiated_end.unwrap_or(estimated_end);
         let rng = format!("bytes={}-{}", pos, req_end);
         // Serve this range only while the file matches the first probe; a
         // changed file answers 200 and restarts cleanly.
@@ -9010,8 +9179,31 @@ fn segment_download(
                     // stalled byte position, per segment, so `refresh` stays
                     // untouched.
                     if matches!(e, ureq::Error::Status(403, _)) {
-                        if let Some(new) = yt_remint(item, &cur, pos, opts) {
+                        windowed = yt_window_chunk(&cur).is_some();
+                        if window_miss_pos != pos {
+                            window_miss_pos = pos;
+                            window_misses = 0;
+                        }
+                        window_misses += 1;
+                        // If the byte-linear estimate is still wrong,
+                        // negotiate once instead of re-minting the same bad
+                        // start until the retry budget is gone.
+                        let negotiated = (window_misses > 1)
+                            .then(|| {
+                                yt_negotiate_window(item, &cur, pos, req_end, opts)
+                            })
+                            .flatten();
+                        let start = negotiated
+                            .is_none()
+                            .then(|| yt_window_start(&cur, pos))
+                            .flatten();
+                        if let Some((new, proven_end, minted_start)) = negotiated.or_else(|| {
+                            yt_remint_with_start(item, &cur, pos, opts, start)
+                                .map(|new| (new, req_end, start))
+                        }) {
+                            cur_mint_start = minted_start.or(cur_mint_start);
                             cur_own = Some(new);
+                            negotiated_end = (proven_end != req_end).then_some(proven_end);
                             tries += 1;
                             tries_ctr.fetch_add(1, Ordering::Relaxed);
                             if tries > opts.retries {
@@ -9614,12 +9806,83 @@ impl Refresh {
     }
 }
 
+/// Conservative inclusive byte end authorized by a mint made at
+/// `start_secs`. Point probes put the grant at roughly sixty average
+/// seconds plus a small byte margin. Use fifty-five so rounding or a
+/// changed representation causes an early re-mint rather than a 403.
+fn yt_authorization_end(url: &str, start_secs: u64) -> Option<u64> {
+    let clen = url_clen(url)?;
+    let dur_ms = url_dur_ms(url)?;
+    let byte = u128::from(clen)
+        .saturating_mul(u128::from(start_secs.saturating_add(55)))
+        .saturating_mul(1000)
+        / u128::from(dur_ms.max(1));
+    Some(
+        u64::try_from(byte.saturating_sub(1))
+            .unwrap_or(u64::MAX)
+            .min(clen.saturating_sub(1)),
+    )
+}
+
+/// Mint start for reaching byte `pos`: the average-bitrate time with ten
+/// seconds of backoff. Exact linear time lands almost on the lower edge;
+/// the backoff covers integer rounding and googlevideo's byte margin while
+/// retaining most of the sixty-second lookahead.
+fn yt_window_start(url: &str, pos: u64) -> Option<u64> {
+    yt_linear_secs(url, pos).map(|secs| secs.saturating_sub(10))
+}
+
+/// Rotate a windowed googlevideo URL before the next range leaves its
+/// authorized byte window. This is normal YouTube operation, not a retry:
+/// long streams need one mint per window regardless of network health, so
+/// it must not consume the user's retry budget.
+fn yt_rotate_window(
+    item: &DownloadItem,
+    cur: &mut String,
+    mint_start: &mut Option<u64>,
+    pos: u64,
+    wanted_end: u64,
+    opts: &EngOpts,
+    label: &str,
+) {
+    if yt_window_chunk(cur).is_none() {
+        return;
+    }
+    let Some(start_secs) = yt_window_start(cur, pos) else {
+        return;
+    };
+    let wanted_end = url_clen(cur)
+        .and_then(|clen| clen.checked_sub(1))
+        .map_or(wanted_end, |eof| wanted_end.min(eof));
+    let Some(authorized_end) = yt_authorization_end(cur, mint_start.unwrap_or(0)) else {
+        return;
+    };
+    if pos <= authorized_end && wanted_end <= authorized_end {
+        return;
+    }
+    if let Some(new) = yt_remint_with_start(item, cur, pos, opts, Some(start_secs)) {
+        net::trace(|| {
+            format!("{label} remint at byte {pos} for range end {wanted_end}")
+        });
+        *cur = new;
+        *mint_start = Some(start_secs);
+    }
+}
+
 /// A fresh signed URL for the same YouTube stream (`itag`) at byte `pos`,
 /// asked of YouTube the way the player does mid-playback. Plain-URL clients
 /// first; then the web clients, whose signature and `n` challenges WDM
 /// solves with the player script (`crate::youtube`), using the browser's
-/// session for gated videos.
-fn yt_remint(item: &DownloadItem, url: &str, pos: u64, opts: &EngOpts) -> Option<String> {
+/// session for gated videos. `start_secs` is normally the conservative
+/// byte-linear window start; without one, the same linear estimate is used
+/// as a fallback.
+fn yt_remint_with_start(
+    item: &DownloadItem,
+    url: &str,
+    pos: u64,
+    opts: &EngOpts,
+    start_secs: Option<u64>,
+) -> Option<String> {
     let vid = item.video_id()?;
     if !util::host_of(url).ends_with("googlevideo.com") {
         return None;
@@ -9631,23 +9894,103 @@ fn yt_remint(item: &DownloadItem, url: &str, pos: u64, opts: &EngOpts) -> Option
         })
     };
     let itag: u64 = q("itag")?.parse().ok()?;
-    // Byte pos -> media seconds needs clen+dur, but at pos 0 the start is
-    // just 0, so a URL missing those params can still be re-minted.
-    let start = if pos > 0 {
-        let clen: f64 = q("clen")?.parse().ok()?;
-        let dur: f64 = q("dur")?.parse().ok()?;
-        if clen <= 0.0 || dur <= 0.0 {
-            return None;
-        }
-        // Minus a margin so `pos` sits inside the window rather than exactly
-        // at its denied edge.
-        ((pos as f64 * dur / clen) - 4.0).max(0.0) as u64
-    } else {
-        0
-    };
+    // Byte pos -> average media seconds needs clen+dur, but at pos 0 the
+    // start is just 0, so a URL missing those params can still be re-minted.
+    let start = start_secs.or_else(|| yt_window_start(url, pos))?;
     let api = "https://www.youtube.com/youtubei/v1/player?prettyPrint=false";
     let agent = agent_for_item(opts, item, api, false);
-    crate::youtube::stream_url(&agent, &vid, itag, item.cookies.as_deref(), start).ok()
+    crate::youtube::stream_url_with_client(
+        &agent,
+        &vid,
+        itag,
+        item.cookies.as_deref(),
+        start,
+        q("c").as_deref(),
+    )
+    .ok()
+}
+
+fn yt_remint(item: &DownloadItem, url: &str, pos: u64, opts: &EngOpts) -> Option<String> {
+    yt_remint_with_start(item, url, pos, opts, None)
+}
+
+/// Whole-second average-bitrate time of byte `pos` in a googlevideo stream.
+fn yt_linear_secs(url: &str, pos: u64) -> Option<u64> {
+    if pos == 0 {
+        return Some(0);
+    }
+    let q = |k: &str| -> Option<f64> {
+        url.split('?').nth(1)?.split('&').find_map(|p| {
+            p.split_once('=')
+                .and_then(|(n, v)| (n == k).then(|| v.parse().ok()).flatten())
+        })
+    };
+    let (clen, dur) = (q("clen")?, q("dur")?);
+    (clen > 0.0 && dur > 0.0).then(|| (pos as f64 * dur / clen) as u64)
+}
+
+/// Ask googlevideo whether one byte is inside a mint's authorized window.
+/// The response body is dropped unread; this is a validation probe only.
+fn yt_probe_byte(item: &DownloadItem, url: &str, pos: u64, opts: &EngOpts) -> bool {
+    let range = format!("bytes={pos}-{pos}");
+    call_follow(url, None, |u, _| {
+        item_headers(
+            agent_for_item(opts, item, u, false)
+                .get(u)
+                .set("Range", &range),
+            item,
+            u,
+            opts,
+        )
+    })
+    .is_ok_and(|r| r.status() == 206)
+}
+
+/// Re-mint and validate a googlevideo URL before trusting it for another
+/// large range. Integer `startTimeSecs` rounding can still place a mint on
+/// the wrong side of the byte-linear lower edge, so probe the position and
+/// shave the requested end back to the authorized boundary when needed.
+/// This keeps a bad estimate from consuming the few retries the real
+/// transfer has.
+fn yt_negotiate_window(
+    item: &DownloadItem,
+    cur: &str,
+    pos: u64,
+    wanted_end: u64,
+    opts: &EngOpts,
+) -> Option<(String, u64, Option<u64>)> {
+    if wanted_end < pos || yt_window_chunk(cur).is_none() {
+        return None;
+    }
+    let linear = yt_linear_secs(cur, pos)?;
+    let mut starts = vec![linear];
+    for back in [5, 10, 20] {
+        starts.push(linear.saturating_sub(back));
+    }
+    starts.dedup();
+    for start in starts {
+        let new = yt_remint_with_start(item, cur, pos, opts, Some(start))?;
+        if !yt_probe_byte(item, &new, pos, opts) {
+            continue;
+        }
+        if wanted_end == pos || yt_probe_byte(item, &new, wanted_end, opts) {
+            return Some((new, wanted_end, Some(start)));
+        }
+        // Authorization is contiguous in the measured byte-linear windows.
+        // Find the furthest accepted byte rather than repeatedly failing
+        // the same oversized data request.
+        let (mut low, mut high) = (pos, wanted_end);
+        while low < high {
+            let mid = low + (high - low + 1) / 2;
+            if yt_probe_byte(item, &new, mid, opts) {
+                low = mid;
+            } else {
+                high = mid - 1;
+            }
+        }
+        return Some((new, low, Some(start)));
+    }
+    None
 }
 
 /// The `clen` (content length) a signed media URL carries.
@@ -9659,6 +10002,18 @@ fn url_clen(url: &str) -> Option<u64> {
         .1
         .parse()
         .ok()
+}
+
+/// Whole milliseconds of media duration carried by a signed googlevideo URL.
+fn url_dur_ms(url: &str) -> Option<u64> {
+    let secs: f64 = url::Url::parse(url)
+        .ok()?
+        .query_pairs()
+        .find(|(k, _)| k == "dur")?
+        .1
+        .parse()
+        .ok()?;
+    (secs > 0.0).then(|| (secs * 1000.0).round() as u64)
 }
 
 fn paired_url_clen(video: &str, audio: &str) -> Option<u64> {
@@ -9694,11 +10049,11 @@ fn otf_segment_count(body: &[u8]) -> Option<u64> {
     digits.parse().ok()
 }
 
-/// Byte span of ~45 s of media for a windowed googlevideo URL, safely
+/// Byte span of ~40 s of media for a windowed googlevideo URL, safely
 /// inside the ~60 s mint window and below the server's per-response cap.
 /// Closed ranges are mandatory there (plain or open-ended GETs answer
 /// 403). `None` for non-googlevideo or unparseable links.
-fn yt_chunk(url: &str) -> Option<u64> {
+fn yt_window_chunk(url: &str) -> Option<u64> {
     if !util::host_of(url).ends_with("googlevideo.com") {
         return None;
     }
@@ -9710,7 +10065,26 @@ fn yt_chunk(url: &str) -> Option<u64> {
     };
     let (clen, dur) = (q("clen")?, q("dur")?);
     (clen > 0.0 && dur > 0.0)
-        .then(|| ((clen / dur) * 45.0).clamp(1.0, 8.0 * 1024.0 * 1024.0) as u64)
+        .then(|| ((clen / dur) * 40.0).clamp(1.0, 8.0 * 1024.0 * 1024.0) as u64)
+}
+
+fn yt_chunk(url: &str) -> Option<u64> {
+    // visionOS mints usually behave as ordinary resumable objects in live
+    // probes (yt-dlp downloads them with plain 10 MiB ranges). Treat them
+    // as windows only after that particular object actually refuses a
+    // range; until then the window machinery would only add useless re-mints.
+    if url::Url::parse(url)
+        .ok()
+        .and_then(|u| {
+            u.query_pairs()
+                .find(|(k, _)| k == "c")
+                .map(|(_, v)| v.into_owned())
+        })
+        .is_some_and(|c| c.eq_ignore_ascii_case("visionos"))
+    {
+        return None;
+    }
+    yt_window_chunk(url)
 }
 
 /// Re-ask the user's address with a range probe: a fresh signed link
@@ -9754,17 +10128,36 @@ fn auth_for(item: &DownloadItem, url: &str) -> Option<String> {
 /// small: add a platform only when its CDN is proven to key signed URLs to
 /// the page domain's session.
 fn media_family(host: &str) -> Option<&'static str> {
-    const FAMILIES: &[(&str, &[&str])] = &[(
-        "youtube.com",
-        &[
+    const FAMILIES: &[(&str, &[&str])] = &[
+        (
             "youtube.com",
-            "googlevideo.com",
-            "youtubei.com",
-            "ytimg.com",
-            "ggpht.com",
-            "youtube.googleapis.com",
-        ],
-    )];
+            &[
+                "youtube.com",
+                "googlevideo.com",
+                "youtubei.com",
+                "ytimg.com",
+                "ggpht.com",
+                "youtube.googleapis.com",
+            ],
+        ),
+        // Session-bound video CDNs. These are deliberately exact vendor
+        // families: a page jar may ride to the vendor's media CDN, but never
+        // to an unrelated embedded host.
+        ("meta", &["facebook.com", "workplace.com", "fb.watch", "fbcdn.net", "instagram.com", "cdninstagram.com"]),
+        ("x", &["x.com", "twitter.com", "twimg.com"]),
+        ("reddit", &["reddit.com", "redditmedia.com", "redd.it", "redditstatic.com"]),
+        ("tiktok", &[
+            "tiktok.com", "tiktokv.com", "tiktokcdn.com", "tiktokcdn-us.com",
+            "tiktokd.net", "tiktokd.org", "ttlivecdn.com", "musical.ly", "muscdn.com",
+        ]),
+        ("dailymotion", &["dailymotion.com", "dai.ly", "dmcdn.net"]),
+        ("vimeo", &["vimeo.com", "vimeocdn.com"]),
+        ("vk", &["vk.com", "vk.ru", "vkvideo.ru", "vk-cdn.net", "vkusercdn.com", "userapi.com"]),
+        ("ok", &["ok.ru", "okcdn.ru", "mycdn.me"]),
+        ("rumble", &["rumble.com", "rumble.cloud", "rmbl.ws"]),
+        ("soundcloud", &["soundcloud.com", "sndcdn.com", "soundcloud.cloud"]),
+        ("pinterest", &["pinterest.com", "pinimg.com"]),
+    ];
     FAMILIES.iter().find_map(|(fam, kin)| {
         kin.iter()
             .any(|k| host == *k || host.ends_with(&format!(".{}", k)))
@@ -9996,6 +10389,61 @@ mod tests {
     }
 
     #[test]
+    fn googlevideo_file_is_not_stream_assembled() {
+        let probe = |hls, dash| ProbeInfo {
+            final_url: "https://rr1---sn-example.googlevideo.com/videoplayback?itag=251".into(),
+            filename: "audio.webm".into(),
+            content_type: Some("audio/webm".into()),
+            total: Some(1024),
+            resumable: true,
+            etag: None,
+            last_modified: None,
+            hls,
+            dash,
+            pre: None,
+            set_cookie: None,
+            digest: None,
+            ntlm: None,
+        };
+        assert!(!stream_assembled(&probe(false, false)));
+        assert!(stream_assembled(&probe(true, false)));
+        assert!(stream_assembled(&probe(false, true)));
+    }
+
+    #[test]
+    fn youtube_windows_are_byte_linear_and_visionos_is_plain() {
+        let url = |client: &str, clen: u64, dur: &str| {
+            format!(
+                "https://r1---sn-test.googlevideo.com/videoplayback?itag=251&clen={clen}&dur={dur}&c={client}"
+            )
+        };
+
+        // One kilobyte per media second makes the model easy to audit: the
+        // mint starts ten seconds behind the byte position's average time,
+        // requests cover forty seconds, and the conservative authorization
+        // end is fifty-five seconds after the mint start.
+        let legacy = url("ANDROID", 120_000, "120.000");
+        assert_eq!(yt_chunk(&legacy), Some(40_000));
+        assert_eq!(yt_window_start(&legacy, 0), Some(0));
+        assert_eq!(yt_window_start(&legacy, 60_000), Some(50));
+        assert_eq!(yt_authorization_end(&legacy, 50), Some(104_999));
+        assert_eq!(yt_authorization_end(&legacy, 100), Some(119_999));
+
+        // High-bitrate streams stay below the per-response byte ceiling.
+        let fast = url("ANDROID", 1_000_000_000, "10.000");
+        assert_eq!(yt_chunk(&fast), Some(8 * 1024 * 1024));
+
+        // visionOS URLs are ordinary ranged objects in live probes and in
+        // yt-dlp. They must not enter the closed-window/re-mint machinery.
+        let visionos = url("VISIONOS", 120_000, "120.000");
+        assert_eq!(yt_chunk(&visionos), None);
+        // After a live refusal the fallback can still size windows for the
+        // same URL; that decision is deliberately per-lane, not URL-static.
+        assert_eq!(yt_window_chunk(&visionos), Some(40_000));
+        assert_eq!(yt_chunk("https://example.test/file.bin?clen=120000&dur=120"), None);
+    }
+
+    #[test]
     fn oversized_save_folder_has_actionable_error() {
         let dir = tempfile::tempdir().unwrap();
         // One 400-unit component: over the 255 limit of NTFS/ext4 alike.
@@ -10106,6 +10554,32 @@ mod tests {
         assert!(cookies_for(&it2, "https://elsewhere.net/f.bin").is_none());
         // And a youtube referer's jar never leaks to foreign hosts.
         assert!(cookies_for(&it, "https://tracker.example/x").is_none());
+
+        // The same vendor-family rule carries cookies for the dedicated
+        // site extractors' session-bound CDNs.
+        for (capture, media) in [
+            ("www.x.com", "video.twimg.com"),
+            ("www.reddit.com", "v.redd.it"),
+            ("www.instagram.com", "x.cdninstagram.com"),
+            ("www.facebook.com", "video.fcdn.fbcdn.net"),
+            ("www.tiktok.com", "sf16.tiktokcdn.com"),
+            ("www.dailymotion.com", "static2.dmcdn.net"),
+            ("vimeo.com", "vod-progressive.vimeocdn.com"),
+            ("vk.com", "vd1.vkusercdn.com"),
+            ("ok.ru", "vdok.mycdn.me"),
+            ("rumble.com", "hugh.cdn.rumble.cloud"),
+            ("soundcloud.com", "cf-media.sndcdn.com"),
+            ("soundcloud.com", "playback.media-streaming.soundcloud.cloud"),
+            ("pinterest.com", "v1.pinimg.com"),
+        ] {
+            let mut it = item_with(&format!("https://{media}/v"), None, Some("sid=1"));
+            it.cookie_host = Some(capture.into());
+            assert_eq!(
+                cookies_for(&it, &format!("https://{media}/v")),
+                Some("sid=1"),
+                "{capture} cookies should reach {media}"
+            );
+        }
     }
 
     fn opts_with(ignore: bool) -> EngOpts {
@@ -15344,19 +15818,24 @@ busy"
                 .and_then(|s| s.parse::<u64>().ok())
                 .unwrap_or(u64::MAX)
         };
-        let smallest = |kind: &str| {
+        let pick = |kind: &str, env_name: &str| {
+            let wanted = std::env::var(env_name)
+                .ok()
+                .and_then(|v| v.parse::<u64>().ok());
             ad.iter()
                 .filter(|f| f["url"].is_string())
                 .filter(|f| f["mimeType"].as_str().unwrap_or("").starts_with(kind))
+                .filter(|f| wanted.is_none_or(|itag| f["itag"].as_u64() == Some(itag)))
                 .min_by_key(|f| len(f))
                 .cloned()
                 .expect("format")
         };
-        // WDM_LIVE_YT_KIND=webm picks a VP9/Opus pair (Matroska output).
+        // WDM_LIVE_YT_KIND=webm picks a VP9/Opus pair (Matroska output);
+        // WDM_LIVE_YT_VITAG/WDM_LIVE_YT_AITAG select exact lanes.
         let kind = std::env::var("WDM_LIVE_YT_KIND").unwrap_or_else(|_| "mp4".into());
         let (v, a) = (
-            smallest(&format!("video/{kind}")),
-            smallest(&format!("audio/{kind}")),
+            pick(&format!("video/{kind}"), "WDM_LIVE_YT_VITAG"),
+            pick(&format!("audio/{kind}"), "WDM_LIVE_YT_AITAG"),
         );
         println!(
             "video itag {} ({} B), audio itag {} ({} B)",
@@ -15402,6 +15881,318 @@ busy"
             Engine::sniff_container(&path)
         );
         assert!(bytes > 0);
+    }
+
+    /// Opt-in progressive YouTube download. Unlike the pair test this goes
+    /// through probing and the parallel Range-segment engine.
+    #[test]
+    #[ignore]
+    fn live_youtube_progressive() {
+        let Ok(id) = std::env::var("WDM_LIVE_YT") else {
+            return;
+        };
+        let d =
+            crate::youtube::player_data(&crate::youtube::agent(), &id, None, 0).expect("formats");
+        let len = |f: &serde_json::Value| {
+            f["contentLength"]
+                .as_str()
+                .and_then(|s| s.parse::<u64>().ok())
+                .unwrap_or(u64::MAX)
+        };
+        let mut candidates = d["streamingData"]["formats"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        if candidates.is_empty() {
+            let kind = std::env::var("WDM_LIVE_YT_KIND").unwrap_or_else(|_| "video/".into());
+            candidates = d["streamingData"]["adaptiveFormats"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|f| f["mimeType"].as_str().unwrap_or("").starts_with(&kind))
+                .collect();
+        }
+        let mut format = candidates
+            .into_iter()
+            .filter(|f| f["url"].is_string())
+            .filter(|f| {
+                std::env::var("WDM_LIVE_YT_VITAG")
+                    .ok()
+                    .and_then(|v| v.parse::<u64>().ok())
+                    .is_none_or(|itag| f["itag"].as_u64() == Some(itag))
+            })
+            .min_by_key(|f| len(f))
+            .expect("video format");
+        // Diagnostics can force a legacy/windowed client without changing
+        // production client selection: WDM_LIVE_YT_CLIENT=ANDROID.
+        if let Ok(client) = std::env::var("WDM_LIVE_YT_CLIENT") {
+            format["url"] = serde_json::json!(crate::youtube::stream_url_with_client(
+                &crate::youtube::agent(),
+                &id,
+                format["itag"].as_u64().unwrap(),
+                None,
+                0,
+                Some(&client),
+            )
+            .expect("forced client stream"));
+        }
+        println!("single video itag {} ({} B)", format["itag"], len(&format));
+        let dir = std::env::temp_dir().join(format!("wdm_ytsingle_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut item = DownloadItem::new(
+            79,
+            format["url"].as_str().unwrap().to_string(),
+            dir.clone(),
+            "General".into(),
+        );
+        item.filename = "yt-progressive.mp4".into();
+        item.yt_vid = Some(id);
+        let (tx, rx) = mpsc::channel();
+        let eng = Engine::new(tx, 0, false, crate::quota::Quota::disabled());
+        eng.start(item, opts_with(false));
+        let path = loop {
+            match rx
+                .recv_timeout(Duration::from_secs(120))
+                .expect("engine stalled")
+            {
+                EngineEvent::Complete { path, .. } => break path,
+                EngineEvent::State {
+                    state: DLState::Error,
+                    status,
+                    ..
+                } => panic!("failed: {status}"),
+                _ => {}
+            }
+        };
+        let bytes = std::fs::metadata(&path).unwrap().len();
+        println!("saved {} ({} bytes)", path.display(), bytes);
+        assert_eq!(bytes, len(&format));
+    }
+
+    /// Opt-in live googlevideo resume check. Seed one checkpointed partial
+    /// prefix, invalidate the signed URL, then require the probe to re-mint
+    /// at the checkpointed byte position rather than restarting or losing
+    /// the sidecar.
+    #[test]
+    #[ignore]
+    fn live_youtube_resume_after_link_expires() {
+        let Ok(id) = std::env::var("WDM_LIVE_YT") else {
+            return;
+        };
+        let d =
+            crate::youtube::player_data(&crate::youtube::agent(), &id, None, 0).expect("formats");
+        let len = |f: &serde_json::Value| {
+            f["contentLength"]
+                .as_str()
+                .and_then(|s| s.parse::<u64>().ok())
+                .unwrap_or(u64::MAX)
+        };
+        let format = d["streamingData"]["adaptiveFormats"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|f| f["url"].is_string())
+            .filter(|f| f["mimeType"].as_str().unwrap_or("").starts_with("video/mp4"))
+            .filter(|f| {
+                std::env::var("WDM_LIVE_YT_VITAG")
+                    .ok()
+                    .and_then(|v| v.parse::<u64>().ok())
+                    .is_none_or(|itag| f["itag"].as_u64() == Some(itag))
+            })
+            .min_by_key(|f| len(f))
+            .expect("video format");
+        let signed = format["url"].as_str().unwrap().to_string();
+        let total = len(&format);
+        let dir = std::env::temp_dir().join(format!("wdm_ytresume_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        // Seed a real prefix from this object, then a sidecar that claims
+        // exactly those bytes. The rest of the pre-sized part is unwritten.
+        let have = 256 * 1024u64;
+        let range = format!("bytes=0-{}", have - 1);
+        let resp = crate::youtube::agent()
+            .get(&signed)
+            .set("Range", &range)
+            .call()
+            .expect("seed range");
+        assert_eq!(resp.status(), 206);
+        let mut prefix = Vec::new();
+        resp.into_reader()
+            .take(have)
+            .read_to_end(&mut prefix)
+            .expect("seed body");
+        assert_eq!(prefix.len() as u64, have);
+
+        let mut broken_url = url::Url::parse(&signed).unwrap();
+        let kept: Vec<(String, String)> = broken_url
+            .query_pairs()
+            .filter(|(name, _)| name != "sig")
+            .map(|(name, value)| (name.into_owned(), value.into_owned()))
+            .collect();
+        broken_url
+            .query_pairs_mut()
+            .clear()
+            .extend_pairs(kept.iter().map(|(name, value)| (name.as_str(), value.as_str())));
+
+        let mut item = DownloadItem::new(
+            76,
+            broken_url.into(),
+            dir.clone(),
+            "General".into(),
+        );
+        item.filename = "yt-resume.mp4".into();
+        item.yt_vid = Some(id);
+        item.total = Some(total);
+        item.resumable = true;
+        item.downloaded = have;
+        item.resume_address = Some(signed.clone());
+        {
+            let mut file = OpenOptions::new()
+                .create(true)
+                .write(true)
+                .truncate(true)
+                .open(item.part_path())
+                .unwrap();
+            file.write_all(&prefix).unwrap();
+            file.set_len(total).unwrap();
+        }
+        let mut segs = plan_segments(total, 4);
+        for seg in &mut segs {
+            seg.pos = seg.start;
+        }
+        segs[0].pos = have;
+        save_sidecar_segments(&item, &segs);
+
+        let (tx, rx) = mpsc::channel();
+        let eng = Engine::new(tx, 0, false, crate::quota::Quota::disabled());
+        eng.start(item.clone(), opts_with(false));
+        let path = loop {
+            match rx
+                .recv_timeout(Duration::from_secs(120))
+                .expect("engine stalled")
+            {
+                EngineEvent::Complete { path, .. } => break path,
+                EngineEvent::State {
+                    state: DLState::Error,
+                    status,
+                    ..
+                } => panic!("failed: {status}"),
+                _ => {}
+            }
+        };
+        let bytes = std::fs::read(&path).unwrap();
+        assert_eq!(bytes.len() as u64, total);
+        assert_eq!(&bytes[..have as usize], prefix.as_slice());
+        println!(
+            "resumed {} ({} bytes) after discarding the signed URL",
+            path.display(),
+            bytes.len()
+        );
+    }
+
+    /// Opt-in live SABR check. `WDM_LIVE_YT_SABR` points at a local JSON
+    /// capture with the browser playback endpoint, ustreamer config, format
+    /// metadata, video id and user agent. The capture is machine-local and
+    /// deliberately not a fixture: it contains a signed playback address.
+    #[test]
+    #[ignore]
+    fn live_youtube_sabr() {
+        let Ok(capture) = std::env::var("WDM_LIVE_YT_SABR") else {
+            return;
+        };
+        let data: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(capture).expect("capture")).expect("json");
+        let pick = |kind: &str, env_name: &str, default_itag: u64| {
+            let wanted = std::env::var(env_name)
+                .ok()
+                .and_then(|v| v.parse::<u64>().ok())
+                .unwrap_or(default_itag);
+            data["formats"]
+                .as_array()
+                .expect("formats")
+                .iter()
+                .find(|f| {
+                    f["itag"].as_u64() == Some(wanted)
+                        && f["mimeType"]
+                            .as_str()
+                            .unwrap_or("")
+                            .starts_with(kind)
+                })
+                .cloned()
+                .expect("format")
+        };
+        let (v, a) = (pick("video/", "WDM_LIVE_YT_VITAG", 160), pick("audio/", "WDM_LIVE_YT_AITAG", 140));
+        let format = |f: &serde_json::Value| crate::engine::sabr::Format {
+            itag: f["itag"].as_u64().unwrap() as u32,
+            modified: f["lastModified"]
+                .as_str()
+                .unwrap()
+                .parse()
+                .expect("lastModified"),
+            tags: f["xtags"].as_str().unwrap_or("").into(),
+            mime: f["mimeType"]
+                .as_str()
+                .unwrap()
+                .split(';')
+                .next()
+                .unwrap()
+                .into(),
+            height: f["height"].as_u64().unwrap_or(0) as u32,
+        };
+        let spec = crate::engine::SabrRequest {
+            config: data["config"].as_str().expect("config").into(),
+            video: Some(format(&v)),
+            audio: format(&a),
+        };
+        let dir = std::env::temp_dir().join(format!("wdm_ytsabr_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut item = DownloadItem::new(
+            80,
+            data["url"].as_str().expect("url").into(),
+            dir.clone(),
+            "General".into(),
+        );
+        item.filename = format!("yt-sabr.{}", spec.extension());
+        item.user_agent = data["userAgent"].as_str().map(str::to_string);
+        item.cookies = data["cookies"].as_str().map(str::to_string);
+        item.cookie_host = data["cookie_url"]
+            .as_str()
+            .map(crate::util::host_of)
+            .filter(|h| !h.is_empty());
+        item.yt_vid = data["videoId"].as_str().map(str::to_string);
+        item.sabr = Some(spec);
+        println!(
+            "sabr video itag {} ({} B), audio itag {} ({} B)",
+            v["itag"],
+            v["contentLength"].as_str().unwrap_or("?"),
+            a["itag"],
+            a["contentLength"].as_str().unwrap_or("?")
+        );
+        let (tx, rx) = mpsc::channel();
+        let eng = Engine::new(tx, 0, false, crate::quota::Quota::disabled());
+        eng.start(item, opts_with(false));
+        let path = loop {
+            match rx
+                .recv_timeout(Duration::from_secs(180))
+                .expect("engine stalled")
+            {
+                EngineEvent::Complete { path, .. } => break path,
+                EngineEvent::State {
+                    state: DLState::Error,
+                    status,
+                    ..
+                } => panic!("failed: {status}"),
+                _ => {}
+            }
+        };
+        let bytes = std::fs::metadata(&path).unwrap().len();
+        println!("saved {} ({} bytes)", path.display(), bytes);
+        assert!(bytes > 1024 * 1024);
     }
 
     /// Opt-in: record a live DASH stream for `WDM_LIVE_SECS` (default 20)

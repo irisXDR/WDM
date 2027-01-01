@@ -71,6 +71,23 @@ const UA_DESKTOP: &str =
 
 /// Plain-URL clients: their answers carry ready stream URLs.
 pub const PLAIN_CLIENTS: &[Client] = &[
+    // yt-dlp and NewPipe both use visionOS as their anonymous plain-URL
+    // client. With a fresh visitor token its googlevideo URLs behave as
+    // ordinary resumable objects instead of short playback windows.
+    Client {
+        name: "VISIONOS",
+        id: 101,
+        version: "1.02",
+        extra: &[
+            ("deviceMake", "Apple"),
+            ("deviceModel", "RealityDevice17,1"),
+            ("userAgent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15"),
+            ("osName", "visionOS"),
+            ("osVersion", "26.5.23O471"),
+        ],
+        ua: "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15",
+        needs_player: false,
+    },
     Client {
         name: "ANDROID",
         id: 3,
@@ -619,6 +636,56 @@ fn sapisid_hash(sapisid: &str, now: u64) -> String {
     format!("SAPISIDHASH {now}_{hex}")
 }
 
+/// Fetch the visitor token YouTube expects on InnerTube calls. yt-dlp
+/// reads it from the watch page; NewPipe uses this lightweight `visitor_id`
+/// endpoint. The token is not a credential, but without it anonymous
+/// clients are often told to "sign in to confirm you're not a bot". Keep
+/// it for half an hour per session rather than on every re-mint.
+fn visitor_data(agent: &ureq::Agent, c: &Client, cookies: Option<&str>) -> Option<String> {
+    struct Cached {
+        at: Instant,
+        value: String,
+    }
+    static CACHE: OnceLock<Mutex<HashMap<u64, Cached>>> = OnceLock::new();
+    let key = cookies.map_or(0, |cookies| {
+        let mut hash = std::collections::hash_map::DefaultHasher::new();
+        std::hash::Hasher::write(&mut hash, cookies.as_bytes());
+        std::hash::Hasher::finish(&hash)
+    });
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Some(cached) = cache.lock().unwrap().get(&key) {
+        if cached.at.elapsed() < Duration::from_secs(30 * 60) {
+            return Some(cached.value.clone());
+        }
+    }
+    let api = "https://www.youtube.com/youtubei/v1/visitor_id?prettyPrint=false";
+    let body = json!({ "context": { "client": c.context() } });
+    let mut req = agent
+        .post(api)
+        .set("Content-Type", "application/json")
+        .set("User-Agent", c.ua)
+        .set("X-YouTube-Client-Name", &c.id.to_string())
+        .set("X-YouTube-Client-Version", c.version)
+        .set("Origin", "https://www.youtube.com");
+    if let Some(ck) = cookies.filter(|s| !s.trim().is_empty()) {
+        req = req.set("Cookie", ck);
+    }
+    let text = req.send_string(&body.to_string()).ok()?.into_string().ok()?;
+    let data: Value = serde_json::from_str(&text).ok()?;
+    let value = data["responseContext"]["visitorData"]
+        .as_str()
+        .filter(|s| !s.is_empty())?
+        .to_string();
+    cache.lock().unwrap().insert(
+        key,
+        Cached {
+            at: Instant::now(),
+            value: value.clone(),
+        },
+    );
+    Some(value)
+}
+
 fn innertube(
     agent: &ureq::Agent,
     c: &Client,
@@ -633,9 +700,11 @@ fn innertube(
         "contentCheckOk": true,
         "racyCheckOk": true,
     });
+    let mut playback = json!({ "html5Preference": "HTML5_PREF_WANTS" });
     if let Some(t) = sts {
-        body["playbackContext"] = json!({ "contentPlaybackContext": { "signatureTimestamp": t } });
+        playback["signatureTimestamp"] = json!(t);
     }
+    body["playbackContext"] = json!({ "contentPlaybackContext": playback });
     if start_secs > 0 {
         body["startTimeSecs"] = json!(start_secs);
     }
@@ -647,6 +716,9 @@ fn innertube(
         .set("X-YouTube-Client-Name", &c.id.to_string())
         .set("X-YouTube-Client-Version", c.version)
         .set("Origin", "https://www.youtube.com");
+    if let Some(visitor) = visitor_data(agent, c, cookies) {
+        req = req.set("X-Goog-Visitor-Id", &visitor);
+    }
     if let Some(ck) = cookies.filter(|s| !s.trim().is_empty()) {
         req = req.set("Cookie", ck);
         let sap = cookie(ck, "SAPISID").or_else(|| cookie(ck, "__Secure-3PAPISID"));
@@ -752,36 +824,97 @@ pub fn stream_url(
     cookies: Option<&str>,
     start_secs: u64,
 ) -> Result<String, String> {
+    stream_url_with_client(agent, video_id, itag, cookies, start_secs, None)
+}
+
+/// `stream_url`, preferring the InnerTube client named by an existing
+/// googlevideo URL. WebM/MP4 bytes are not interchangeable across client
+/// mint families on every video: a resumed range must come from the same
+/// representation, not merely the same itag.
+pub fn stream_url_with_client(
+    agent: &ureq::Agent,
+    video_id: &str,
+    itag: u64,
+    cookies: Option<&str>,
+    start_secs: u64,
+    preferred_client: Option<&str>,
+) -> Result<String, String> {
     if !valid_video_id(video_id) {
         return Err("bad video id".into());
     }
+    let wanted = preferred_client.map(str::trim).filter(|s| !s.is_empty());
+    let mut plain: Vec<&Client> = vec![];
+    if let Some(want) = wanted {
+        plain.extend(
+            PLAIN_CLIENTS
+                .iter()
+                .filter(|c| c.name.eq_ignore_ascii_case(want)),
+        );
+    }
     for c in PLAIN_CLIENTS {
-        if let Ok(d) = innertube(agent, c, video_id, None, None, start_secs) {
-            if let Some(u) = pick_itag(&d, itag) {
-                return Ok(u);
-            }
+        if !plain.iter().any(|already| std::ptr::eq(*already, c)) {
+            plain.push(c);
         }
     }
-    let (_, js) = player_js(agent)?;
-    let sts = signature_timestamp(&js);
+    let try_plain = || {
+        for c in &plain {
+            if let Ok(d) = innertube(agent, c, video_id, None, None, start_secs) {
+                if let Some(u) = pick_itag(&d, itag) {
+                    return Some(u);
+                }
+            }
+        }
+        None
+    };
     let signed_in = cookies.is_some_and(|c| {
         cookie(c, "SAPISID").is_some() || cookie(c, "__Secure-3PAPISID").is_some()
     });
     let mut web: Vec<(&Client, Option<&str>)> = vec![];
-    if signed_in {
+    if let Some(want) = wanted {
+        if WEB.name.eq_ignore_ascii_case(want)
+            && !web.iter().any(|(already, _)| std::ptr::eq(*already, &WEB))
+        {
+            web.push((&WEB, cookies.filter(|_| signed_in)));
+        }
+        if MWEB.name.eq_ignore_ascii_case(want)
+            && !web.iter().any(|(already, _)| std::ptr::eq(*already, &MWEB))
+        {
+            web.push((&MWEB, None));
+        }
+    }
+    if signed_in && !web.iter().any(|(already, _)| std::ptr::eq(*already, &WEB)) {
         web.push((&WEB, cookies));
     }
-    web.push((&MWEB, None));
-    for (c, ck) in web {
-        if let Ok(mut d) = innertube(agent, c, video_id, sts, ck, start_secs) {
-            if decipher(&mut d, &js).is_ok() {
-                if let Some(u) = pick_itag(&d, itag) {
-                    return Ok(u);
+    if !web.iter().any(|(already, _)| std::ptr::eq(*already, &MWEB)) {
+        web.push((&MWEB, None));
+    }
+    let try_web = || {
+        let (_, js) = player_js(agent).ok()?;
+        let sts = signature_timestamp(&js);
+        for (c, ck) in &web {
+            if let Ok(mut d) = innertube(agent, c, video_id, sts, *ck, start_secs) {
+                if decipher(&mut d, &js).is_ok() {
+                    if let Some(u) = pick_itag(&d, itag) {
+                        return Some(u);
+                    }
                 }
             }
         }
-    }
-    Err(format!("itag {itag} is not offered any more"))
+        None
+    };
+    // A re-mint of a WEB/MWEB object must try that same representation
+    // before the plainer clients; cipher solving is the price of keeping
+    // resumed bytes interchangeable. Ordinary fresh mints prefer the plain
+    // clients so the JavaScript solver stays a fallback.
+    let web_first = wanted.is_some_and(|want| {
+        WEB.name.eq_ignore_ascii_case(want) || MWEB.name.eq_ignore_ascii_case(want)
+    });
+    let found = if web_first {
+        try_web().or_else(try_plain)
+    } else {
+        try_plain().or_else(try_web)
+    };
+    found.ok_or_else(|| format!("itag {itag} is not offered any more"))
 }
 
 /// The plain URL of `itag` in a player answer, if any.
@@ -924,7 +1057,12 @@ var signatureTimestamp={signatureTimestamp:20774};new g.hm("https://x/?a=1");doc
             h.starts_with("SAPISIDHASH 1700000000_")
                 && h.len() == "SAPISIDHASH 1700000000_".len() + 40
         );
-        assert_eq!(PLAIN_CLIENTS[1].context()["androidSdkVersion"], 32);
+        let client = |name| PLAIN_CLIENTS.iter().find(|c| c.name == name).unwrap();
+        assert_eq!(PLAIN_CLIENTS[0].name, "VISIONOS");
+        assert_eq!(client("VISIONOS").id, 101);
+        assert_eq!(client("VISIONOS").context()["osName"], "visionOS");
+        assert_eq!(client("ANDROID").context()["androidSdkVersion"], 30);
+        assert_eq!(client("ANDROID_VR").context()["androidSdkVersion"], 32);
     }
 
     /// Opt-in, against live YouTube (public video; isolate the player

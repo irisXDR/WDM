@@ -112,17 +112,67 @@ test("download handoff scopes the cookie lookup to the actual request hostname",
     };
     const sent = [];
     context.sendToApp = (msg, cb) => { sent.push(msg); cb({ ok: true }); };
-    for (const [url, scope] of [
+    for (const [url, scope, referrer] of [
         ["https://r1.googlevideo.com/videoplayback", "https://www.youtube.com/"],
         ["https://ytimg.com/image", "https://www.youtube.com/"],
+        ["https://video.twimg.com/v.mp4", "https://x.com/", "https://x.com/user/status/1"],
+        ["https://v.redd.it/id/HLSPlaylist.m3u8", "https://www.reddit.com/", "https://www.reddit.com/r/videos/comments/x"],
+        ["https://x.cdninstagram.com/v.mp4", "https://www.instagram.com/", "https://www.instagram.com/reel/x"],
+        ["https://video.fra.fbcdn.net/v.mp4", "https://www.facebook.com/", "https://www.facebook.com/watch/?v=1"],
+        ["https://sf16.tiktokcdn.com/v.mp4", "https://www.tiktok.com/", "https://www.tiktok.com/@user/video/1"],
+        ["https://static2.dmcdn.net/v.mp4", "https://www.dailymotion.com/", "https://www.dailymotion.com/video/x"],
+        ["https://vod-progressive.vimeocdn.com/v.mp4", "https://vimeo.com/", "https://vimeo.com/1"],
+        ["https://vd1.vkusercdn.com/v.mp4", "https://vk.com/", "https://vk.com/video1"],
+        ["https://vdok.mycdn.me/v.mp4", "https://ok.ru/", "https://ok.ru/video/1"],
+        ["https://hugh.cdn.rumble.cloud/v.mp4", "https://rumble.com/", "https://rumble.com/vx.html"],
+        ["https://cf-media.sndcdn.com/a.mp3", "https://soundcloud.com/", "https://soundcloud.com/a/b"],
+        ["https://playback.media-streaming.soundcloud.cloud/x/playlist.m3u8", "https://soundcloud.com/", "https://soundcloud.com/a/b"],
+        ["https://v1.pinimg.com/videos/v.mp4", "https://www.pinterest.com/", "https://www.pinterest.com/pin/1"],
         ["https://sub.googlevideo.com.example.invalid/movie", null],
         ["https://example.invalid/file?next=.googlevideo.com", null],
     ]) {
-        assert.equal(await context.handOff({ url }, { url }), true);
+        assert.equal(await context.handOff({ url, referrer }, { url }), true);
         assert.equal(lookups.at(-1), scope || url);
         assert.equal(sent.at(-1).cookie_url, scope || url);
         assert.equal(sent.at(-1).cookies, "session=" + new URL(scope || url).hostname);
     }
+});
+
+test("site extraction forwards page HTML, cookies and browser identity", async () => {
+    const { chrome, context, message } = worker();
+    const page = "https://x.com/CaptainAmerica/status/719944021058060289";
+    const tab = { id: 43, url: page, title: "Captain America on X" };
+    const frame = { tab, frameId: 0, documentId: "doc", url: page };
+    context.navigator = { userAgent: "WDM X browser fixture" };
+    context.getRules = async () => ({});
+    context.updateBadge = () => {};
+    chrome.tabs.get = (_, cb) => cb(tab);
+    chrome.tabs.sendMessage = (id, msg, options, cb) => {
+        assert.equal(id, tab.id);
+        assert.equal(msg.wdm, "page_html");
+        assert.equal(options.frameId, 0);
+        cb({ html: "<html>post</html>" });
+    };
+    chrome.cookies = {
+        getAll({ url }, cb) {
+            assert.equal(url, page);
+            cb([{ name: "auth_token", value: "secret" }, { name: "ct0", value: "csrf" }]);
+        },
+    };
+    const sent = [];
+    context.sendToApp = (req, cb) => {
+        sent.push(req);
+        assert.equal(req.cmd, "site_media");
+        cb({ ok: true, rows: [{ url: "https://video.twimg.com/v.mp4", label: "MP4 720p HD", kind: "mp4", height: 720 }] });
+    };
+    const { list } = await message({ wdm: "media_list_for" }, frame);
+    assert.equal(list[0].url, "https://video.twimg.com/v.mp4");
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0].page, page);
+    assert.equal(sent[0].html, "<html>post</html>");
+    assert.equal(sent[0].cookies, "auth_token=secret; ct0=csrf");
+    assert.equal(sent[0].cookie_url, page);
+    assert.equal(sent[0].user_agent, "WDM X browser fixture");
 });
 
 for (const [protocol, mime] of [
@@ -469,7 +519,7 @@ test("YouTube offers captured SABR formats with typed, document-scoped downloads
     const adds = [];
     context.getRules = async () => ({});
     context.updateBadge = () => {};
-    context.pageCtx = (_, cb) => cb({});
+    context.pageCtx = (_, cb) => cb({ cookies: "SID=1", cookie_url: "https://www.youtube.com/", user_agent: "fixture UA" });
     chrome.tabs.get = (_, cb) => cb(tab);
     chrome.tabs.sendMessage = (_, __, ___, cb) => cb({ data: {} });
     chrome.scripting = { executeScript: async () => [{ frameId: 0, documentId: frame.documentId, result: page }] };
@@ -502,7 +552,9 @@ test("YouTube offers captured SABR formats with typed, document-scoped downloads
     assert.equal(adds[0].sabr.config, "AQID");
     assert.equal(adds[0].sabr.video.itag, 136);
     assert.equal(adds[0].sabr.audio.itag, 140);
-    assert.equal(adds[0].cookies, undefined);
+    assert.equal(adds[0].cookies, "SID=1");
+    assert.equal(adds[0].cookie_url, "https://www.youtube.com/");
+    assert.equal(adds[0].user_agent, "fixture UA");
     const next = { ...frame, documentId: "other-document" };
     assert.equal((await message(pick, next)).ok, false);
     assert.equal(adds.length, 1);
