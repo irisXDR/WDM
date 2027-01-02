@@ -496,6 +496,9 @@ function cookieScope(url, referer) {
     if (hostIs(h, /(^|\.)(rumble\.cloud|rmbl\.ws)$/i)) return "https://rumble.com/";
     if (hostIs(h, /(^|\.)(sndcdn\.com|soundcloud\.cloud)$/i)) return "https://soundcloud.com/";
     if (hostIs(h, /(^|\.)pinimg\.com$/i)) return "https://www.pinterest.com/";
+    if (hostIs(h, /(^|\.)odycdn\.com$/i)) return "https://odysee.com/";
+    if (hostIs(h, /(^|\.)(bilivideo\.com|acgvideo\.com)$/i) || h === "upos-hz-mirrorakam.akamaized.net")
+        return "https://www.bilibili.com/";
     return url;
 }
 // The browser's cookies FOR `url` (YouTube media maps to youtube.com),
@@ -1639,6 +1642,57 @@ function knownProtected(tabId, frame, referer, url) {
     const hit = LADDER.get(manifestKey(source));
     return !!hit?.protected && Date.now() - hit.at < LADDER_TTL;
 }
+async function readTextLimited(response, max) {
+    if (!response.body || typeof response.body.getReader !== "function") {
+        const text = await response.text();
+        return text.length <= max ? text : null;
+    }
+    const reader = response.body.getReader();
+    const chunks = [];
+    let total = 0;
+    for (;;) {
+        const part = await reader.read();
+        if (part.done) break;
+        total += part.value ? part.value.byteLength : 0;
+        if (total > max) {
+            try { await reader.cancel(); } catch { /* already closed */ }
+            return null;
+        }
+        if (part.value) chunks.push(part.value);
+    }
+    const bytes = new Uint8Array(total);
+    let at = 0;
+    for (const chunk of chunks) { bytes.set(chunk, at); at += chunk.byteLength; }
+    return new TextDecoder().decode(bytes);
+}
+// Some media CDNs answer browser-shaped TLS much more readily than the
+// native downloader's TLS (Dailymotion's manifest director is the observed
+// case). The browser is already the playback client, so one exact retry of
+// the manifest URL through it is both the compatible and least invasive path.
+function fetchManifestBrowser(url, cb) {
+    if (!/^https?:\/\//i.test(url) || typeof fetch !== "function") return cb(null);
+    const ctrl = typeof AbortController === "function" ? new AbortController() : null;
+    let done = false;
+    const finish = (out) => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        cb(out);
+    };
+    const timer = setTimeout(() => {
+        try { ctrl?.abort(); } catch { /* unsupported */ }
+        finish(null);
+    }, 8000);
+    fetch(url, {
+        credentials: "include", cache: "no-store", redirect: "follow",
+        signal: ctrl ? ctrl.signal : undefined,
+    }).then((r) => {
+        if (!r || !r.ok) return null;
+        const len = Number(r.headers && r.headers.get && r.headers.get("content-length"));
+        if (len > 4 * 1024 * 1024) return null;
+        return readTextLimited(r, 4 * 1024 * 1024).then((body) => body && { body, url: r.url || url });
+    }).then(finish).catch(() => finish(null));
+}
 function ladderFor(m, cb) {
     const key = manifestKey(m);
     const hit = LADDER.get(key);
@@ -1649,11 +1703,16 @@ function ladderFor(m, cb) {
     const pending = { at: Date.now(), waiters: [cb] };
     LADDER.set(key, pending);
     if (LADDER.size > MAX_MEDIA) LADDER.delete(LADDER.keys().next().value);
-    const captured = PAGE_MANIFESTS.get(key);
-    const body = captured && Date.now() - captured.at < PAGE_MANIFEST_TTL ? captured.body : undefined;
-    pageCtx(m.url, (ctx) => {
+    const answer = (rows, protectedStream) => {
+        if (LADDER.get(key) === pending) {
+            if (rows?.length || protectedStream) LADDER.set(key, { at: Date.now(), rows, protected: protectedStream });
+            else LADDER.delete(key);
+        }
+        for (const respond of pending.waiters) respond(rows, protectedStream);
+    };
+    const ask = (ctx, body, bodyUrl, browserTried) => {
         sendToApp({
-            cmd: "media_ladder", url: m.url, referer: m.referer, body,
+            cmd: "media_ladder", url: m.url, referer: m.referer, body, body_url: bodyUrl,
             format: legacyFlvManifest(m.url, m.mime) === "hds" ? "hds" : undefined,
             cookies: ctx.cookies, cookie_url: ctx.cookie_url, user_agent: ctx.user_agent,
             proxy: browserProxy || undefined,
@@ -1663,13 +1722,18 @@ function ladderFor(m, cb) {
                 packedAac: r.packed_aac === true,
             })) : null;
             const protectedStream = !!r?.protected;
-            if (LADDER.get(key) === pending) {
-                if (rows?.length || protectedStream) LADDER.set(key, { at: Date.now(), rows, protected: protectedStream });
-                else LADDER.delete(key);
+            if (!rows?.length && !protectedStream && body === undefined && !browserTried) {
+                return fetchManifestBrowser(m.url, (got) => {
+                    if (got?.body) return ask(ctx, got.body, got.url, true);
+                    answer(null, false);
+                });
             }
-            for (const respond of pending.waiters) respond(rows, protectedStream);
+            answer(rows, protectedStream);
         }, 25e3);
-    }, m.referer);
+    };
+    const captured = PAGE_MANIFESTS.get(key);
+    const body = captured && Date.now() - captured.at < PAGE_MANIFEST_TTL ? captured.body : undefined;
+    pageCtx(m.url, (ctx) => ask(ctx, body, undefined, false), m.referer);
 }
 function expandLadders(list, cb) {
     const out = [];
@@ -1772,7 +1836,7 @@ function expandLadders(list, cb) {
                     ladder: true,
                 });
                 if (!m.filename || m.filename === fileNameFromUrl(m.url) || /\.(m3u8|mpd)$/i.test(m.filename)) {
-                    row.filename = ".mp4";
+                    row.filename = q.audio_only ? ".m4a" : ".mp4";
                 }
                 if (q.subtitle) {
                     // Saved as "<page title>.<lang>.<vtt|ttml>".
@@ -1794,10 +1858,19 @@ function expandLadders(list, cb) {
 // Pages whose players build their streams from page data — the app's
 // site extractors (crate::sites) read them: Vimeo/Dailymotion from
 // their own config, the signed-in sites from this page's HTML.
-const SITE_RE = /(^|\.)(vimeo\.com|dailymotion\.com|dai\.ly|facebook\.com|fb\.watch|workplace\.com|instagram\.com|vk\.com|vk\.ru|vkvideo\.ru|ok\.ru|x\.com|twitter\.com|reddit\.com|redditmedia\.com|tiktok\.com|tiktokv\.com|twitch\.tv|streamable\.com|rumble\.com|soundcloud\.com|bitchute\.com)$/i;
-const PAGE_HTML_RE = /(^|\.)(facebook\.com|fb\.watch|workplace\.com|instagram\.com|vk\.com|vk\.ru|vkvideo\.ru|ok\.ru|x\.com|twitter\.com|reddit\.com|redditmedia\.com|tiktok\.com|tiktokv\.com|rumble\.com)$/i;
+const SITE_RE = /(^|\.)(vimeo\.com|dailymotion\.com|dai\.ly|facebook\.com|fb\.watch|workplace\.com|instagram\.com|vk\.com|vk\.ru|vkvideo\.ru|ok\.ru|x\.com|twitter\.com|reddit\.com|redditmedia\.com|tiktok\.com|tiktokv\.com|twitch\.tv|streamable\.com|rumble\.com|soundcloud\.com|bitchute\.com|odysee\.com|lbry\.tv|tumblr\.com|bilibili\.com|b23\.tv)$/i;
+const PAGE_HTML_RE = /(^|\.)(facebook\.com|fb\.watch|workplace\.com|instagram\.com|vk\.com|vk\.ru|vkvideo\.ru|ok\.ru|x\.com|twitter\.com|reddit\.com|redditmedia\.com|tiktok\.com|tiktokv\.com|rumble\.com|tumblr\.com|bilibili\.com)$/i;
 const PINTEREST_RE = /(^|\.)pinterest\.[a-z0-9.-]+$/i;
 const SITE_CACHE = new Map(); // page url -> {at, rows}
+function siteProbe(tabId, frame, site, cb) {
+    if (!tabId) return cb(null);
+    try {
+        chrome.tabs.sendMessage(tabId, { wdm: "site_probe", site }, { frameId: frame?.frameId || 0 }, (r) => {
+            if (chrome.runtime.lastError) return cb(null);
+            cb(r && r.data);
+        });
+    } catch (e) { cb(null); }
+}
 function siteMedia(tabId, tabUrl, cb, frame) {
     let host = "";
     try { host = new URL(tabUrl).hostname; } catch (e) { return cb([]); }
@@ -1805,20 +1878,26 @@ function siteMedia(tabId, tabUrl, cb, frame) {
     const hit = SITE_CACHE.get(tabUrl);
     if (hit && Date.now() - hit.at < 60000) return cb(hit.rows);
     pageCtx(tabUrl, (ctx) => {
-        const ask = (html) => {
+        const probeSite = /(^|\.)rumble\.com$/i.test(host) ? "rumble"
+            : /(^|\.)instagram\.com$/i.test(host) ? "instagram"
+            : /(^|\.)bilibili\.com$/i.test(host) ? "bilibili"
+            : /(^|\.)dailymotion\.com$/i.test(host) ? "dailymotion" : null;
+        const ask = (html, probe) => {
             sendToApp({
-                cmd: "site_media", page: tabUrl, html: html || undefined,
+                cmd: "site_media", page: tabUrl, html: html || undefined, probe: probe || undefined,
                 cookies: ctx.cookies, cookie_url: ctx.cookie_url, user_agent: ctx.user_agent,
             }, (r) => {
                 const rows = [];
                 for (const x of (r && r.ok && r.rows) || []) {
                     const row = { url: x.url, label: x.label, referer: tabUrl, site: true };
+                    if (x.audio) row.audio = x.audio;
                     if (x.kind === "hls") row.mime = "application/vnd.apple.mpegurl";
                     else if (x.kind === "dash") row.mime = "application/dash+xml";
                     else if (x.kind === "webm") row.mime = "video/webm";
                     else if (x.kind === "mp3") row.mime = "audio/mpeg";
                     else if (x.kind === "m4a") row.mime = "audio/mp4";
                     else if (x.kind === "opus") row.mime = "audio/ogg";
+                    else if (x.kind === "aac") row.mime = "audio/aac";
                     else if (x.kind === "audio") row.mime = "application/octet-stream";
                     else if (x.kind === "subtitle") {
                         let subExt = "vtt";
@@ -1837,13 +1916,19 @@ function siteMedia(tabId, tabUrl, cb, frame) {
                 cb(rows);
             }, 30e3);
         };
-        if (!PAGE_HTML_RE.test(host) || !tabId) return ask(null);
+        const begin = (html) => {
+            if (!probeSite || !tabId) return ask(html, null);
+            siteProbe(tabId, frame, probeSite, (data) => {
+                ask(html, data && !data.error && data.kind ? data : null);
+            });
+        };
+        if (!PAGE_HTML_RE.test(host) || !tabId) return begin(null);
         try {
             chrome.tabs.sendMessage(tabId, { wdm: "page_html" }, { frameId: frame?.frameId || 0 }, (r) => {
-                if (chrome.runtime.lastError) return ask(null);
-                ask(r && r.html);
+                if (chrome.runtime.lastError) return begin(null);
+                begin(r && r.html);
             });
-        } catch (e) { ask(null); }
+        } catch (e) { begin(null); }
     });
 }
 
@@ -2117,6 +2202,15 @@ function applyMenuVisibility() {
     }
 }
 
+// A self-contained HLS rendition is itself the media playlist. Handing
+// that playlist to the app avoids re-fetching a one-time or browser-TLS-only
+// master; separate-audio, subtitle and conversion selections still need the
+// master for their rendition relationships.
+function directRenditionUrl(row) {
+    const variant = row && row.variant;
+    return row && row.selfContained && !row.subtitle && !row.audioRendition
+        && /^https?:\/\//i.test(variant || "") && variant !== row.url ? variant : null;
+}
 function grab(url, referer, filename, done, variant, desc) {
     if (!url || !/^(https?|ftp):/i.test(url)) { if (done) done(false, true); return; }
     pageCtx(url, (ctx) => {
@@ -2250,8 +2344,15 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
                     grabSabr(tid, frame, player, row.variant, title);
                     return;
                 }
+                if (row?.audio) {
+                    grabPair(cand, row.audio, player, pairFileName(title, cand, row.audio));
+                    return;
+                }
                 if (row?.variant) {
-                    grab(cand, player, downloadRowName(cand, row.filename, title), undefined, row.variant);
+                    const direct = directRenditionUrl(row);
+                    const address = direct || cand;
+                    grab(address, player, downloadRowName(address, row.filename, title), undefined,
+                        direct ? undefined : row.variant);
                     return;
                 }
                 if (streamKind(cand) === "video") {
@@ -2400,14 +2501,21 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
                 }
                 // A stream row is named after the page, never after its
                 // playlist ("master.m3u8" → master.mp4).
+                if (msg.audio && /^https?:/i.test(msg.url || "")) {
+                    grabPair(msg.url, msg.audio, page, pairFileName(title, msg.url, msg.audio),
+                        (ok) => reply(ok ? { ok: true } : { ok: false, err: nativeErr || "app unreachable" }));
+                    return;
+                }
                 if (typeof msg.variant === "string" && msg.variant.startsWith("wdm:sabr:")) {
                     grabSabr(t?.id, msg, page, msg.variant, title, reply);
                     return;
                 }
                 if (msg.variant) {
-                    grab(msg.url, page, downloadRowName(msg.url, msg.filename, title),
+                    const direct = directRenditionUrl(msg);
+                    const address = direct || msg.url;
+                    grab(address, page, downloadRowName(address, msg.filename, title),
                         (ok) => reply(ok ? { ok: true } : { ok: false, err: nativeErr || "app unreachable" }),
-                        msg.variant);
+                        direct ? undefined : msg.variant);
                     return;
                 }
                 const finish = (list) => {
@@ -2522,14 +2630,21 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
                 reply({ ok: false, err: "Protected content" });
                 return true;
             }
+            if (msg.audio && /^https?:/i.test(msg.src || "")) {
+                grabPair(msg.src, msg.audio, page, pairFileName(title, msg.src, msg.audio),
+                    (ok) => reply(ok ? { ok: true } : { ok: false, err: nativeErr || "app unreachable" }));
+                return true;
+            }
             if (typeof msg.variant === "string" && msg.variant.startsWith("wdm:sabr:")) {
                 grabSabr(sender.tab?.id, sender, page, msg.variant, title, reply);
                 return true;
             }
             if (msg.variant && msg.src) {
-                grab(msg.src, page, downloadRowName(msg.src, msg.filename, title),
+                const direct = directRenditionUrl(msg);
+                const address = direct || msg.src;
+                grab(address, page, downloadRowName(address, msg.filename, title),
                     (ok) => reply(ok ? { ok: true } : { ok: false, err: nativeErr || "app unreachable" }),
-                    msg.variant);
+                    direct ? undefined : msg.variant);
                 return true;
             }
             bestMediaList(sender.tab && sender.tab.id, page, (list) => {

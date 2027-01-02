@@ -282,8 +282,218 @@
             : [];
         return fmts.some((f) => f.url) ? d : null;
     }
+    // Rumble's watch page is often visible to the browser while the same
+    // embed metadata endpoint refuses the native downloader's TLS/client.
+    // Ask the endpoint from the page realm instead and return only the
+    // public video metadata object.
+    function rumbleEmbedId() {
+        const parts = location.pathname.split("/").filter(Boolean);
+        if (parts[0] === "embed" && parts[1]) {
+            const id = parts[1].split(".").pop();
+            if (/^[a-z0-9]+$/i.test(id)) return id;
+        }
+        try {
+            const html = document.documentElement.outerHTML.split("\\/").join("/");
+            const embed = html.match(/rumble\.com\/embed\/([a-z0-9.]+)/i);
+            if (embed) return embed[1].split(".").pop();
+            const direct = html.match(/"video"\s*:\s*"([a-z0-9]+)"/i);
+            if (direct) return direct[1];
+        } catch (e) { /* no document data */ }
+        return null;
+    }
+    function htmlJsonString(html, key) {
+        const needle = '"' + key + '":"';
+        const at = html.indexOf(needle);
+        if (at < 0) return null;
+        const start = at + needle.length;
+        const end = html.indexOf('"', start);
+        return end > start ? html.slice(start, end) : null;
+    }
+    function instagramLsdToken(html) {
+        const direct = htmlJsonString(html, "lsd");
+        if (direct) return direct;
+        // Current Instagram shells expose it in the boot data as
+        // ["LSD",[],{"token":"…"},…] (the same shape yt-dlp searches).
+        // Quotes can be backslash-escaped when that payload is nested in a
+        // JavaScript string.
+        const boot = html.match(/(?:\\)?["']LSD(?:\\)?["']\s*,\s*\[\]\s*,\s*\{(?:\\)?["']token(?:\\)?["']\s*:\s*(?:\\)?["']([^"'\\]+)/);
+        return boot && boot[1] || null;
+    }
+    function instagramShortcode() {
+        const parts = location.pathname.split("/").filter(Boolean);
+        if (!["p", "reel", "reels", "tv"].includes(parts[0]) || !parts[1]) return null;
+        return parts[1];
+    }
+    function instagramMediaId(shortcode) {
+        const chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+        const code = shortcode.length > 28 ? shortcode.slice(0, -28) : shortcode;
+        let id = 0n;
+        for (const c of code) {
+            const n = chars.indexOf(c);
+            if (n < 0) return null;
+            id = id * 64n + BigInt(n);
+        }
+        return id.toString();
+    }
+    function instagramTrimMedia(media) {
+        if (!media || typeof media !== "object") return null;
+        const out = {
+            video_versions: media.video_versions,
+            video_url: media.video_url,
+            video_dash_manifest: media.video_dash_manifest,
+        };
+        if (Array.isArray(media.carousel_media)) {
+            out.carousel_media = media.carousel_media.map(instagramTrimMedia).filter(Boolean);
+        }
+        return out;
+    }
+    async function probeInstagram() {
+        const shortcode = instagramShortcode();
+        const mediaId = shortcode && instagramMediaId(shortcode);
+        if (!shortcode || !mediaId) return { error: "no Instagram media id" };
+        const html = document.documentElement.outerHTML;
+        const lsd = instagramLsdToken(html);
+        const csrf = (document.cookie.match(/csrftoken=([^;]+)/) || [])[1];
+        if (!lsd) return { error: "no Instagram LSD token" };
+        const body = new URLSearchParams({
+            lsd,
+            fb_api_caller_class: "RelayModern",
+            fb_api_req_friendly_name: "PolarisLoggedOutDesktopWWWPostRootContentQuery",
+            server_timestamps: "true",
+            variables: JSON.stringify({ media_id: mediaId }),
+            doc_id: "27130156389949648",
+        });
+        const r = await fetch("https://www.instagram.com/api/graphql", {
+            method: "POST",
+            credentials: "include",
+            headers: {
+                "X-FB-Friendly-Name": "PolarisLoggedOutDesktopWWWPostRootContentQuery",
+                "X-CSRFToken": csrf || "",
+                "X-FB-LSD": lsd,
+                "X-Requested-With": "XMLHttpRequest",
+            },
+            body,
+        });
+        const text = await r.text();
+        if (!r.ok) return { error: "HTTP " + r.status };
+        let media = null;
+        try { media = JSON.parse(text)?.data?.xig_polaris_media; } catch (e) { /* handled below */ }
+        const product = media && (media.if_not_gated_logged_out || media);
+        const data = instagramTrimMedia(product);
+        if (!data) return { error: "Instagram returned no media" };
+        return { kind: "instagram_media", id: shortcode, data };
+    }
+
+    function bilibiliPageInfo() {
+        const state = window.__INITIAL_STATE__ && typeof window.__INITIAL_STATE__ === "object"
+            ? window.__INITIAL_STATE__ : null;
+        const video = state && (state.videoData || state.videoInfo);
+        let bvid = video && video.bvid || state && state.bvid || "";
+        let aid = video && video.aid || state && state.aid || 0;
+        const bv = location.pathname.match(/\/(BV[a-z0-9]+)/i);
+        const av = location.pathname.match(/\/av(\d+)/i);
+        if (!bvid && bv) bvid = bv[1];
+        if (!aid && av) aid = Number(av[1]);
+        const query = new URLSearchParams(location.search);
+        const part = Math.max(1, Number(query.get("p") || state && state.p || 1) || 1);
+        let cid = video && video.pages && video.pages[part - 1] && video.pages[part - 1].cid
+            || video && video.cid || state && state.cid || 0;
+        if (!cid) {
+            const html = document.documentElement.outerHTML;
+            const media = html.match(/upgcxcode\/\d+\/\d+\/(\d{4,})\//);
+            if (media) cid = Number(media[1]);
+        }
+        return { bvid, aid, cid };
+    }
+    async function probeBilibili() {
+        const info = bilibiliPageInfo();
+        if (!info.cid || (!info.bvid && !info.aid)) return { error: "no Bilibili video id" };
+        let loggedIn = false;
+        try {
+            const nav = await fetch("https://api.bilibili.com/x/web-interface/nav", { credentials: "include" });
+            const answer = await nav.json();
+            loggedIn = answer && answer.data && answer.data.isLogin === true;
+        } catch (e) { /* anonymous preview parameters are the safe fallback */ }
+        const params = new URLSearchParams({
+            cid: String(info.cid),
+            fnval: "4048",
+        });
+        if (!loggedIn) params.set("try_look", "1");
+        if (info.bvid) params.set("bvid", info.bvid);
+        else params.set("aid", String(info.aid));
+        const r = await fetch("https://api.bilibili.com/x/player/playurl?" + params, { credentials: "include" });
+        const text = await r.text();
+        if (!r.ok) return { error: "HTTP " + r.status };
+        let answer = null;
+        try { answer = JSON.parse(text); } catch (e) { /* handled below */ }
+        if (!answer || answer.code !== 0 || !answer.data) {
+            return { error: "Bilibili playurl code " + (answer && answer.code) };
+        }
+        return { kind: "bilibili_playinfo", id: info.bvid || String(info.aid), data: answer.data };
+    }
+
+    function dailymotionVideoId() {
+        const parts = location.pathname.split("/").filter(Boolean);
+        for (let i = 0; i < parts.length; i++) {
+            if ((parts[i] === "video" || parts[i] === "embed") && /^x[a-z0-9]+$/i.test(parts[i + 1] || "")) {
+                return parts[i + 1];
+            }
+            if (/^x[a-z0-9]+$/i.test(parts[i])) return parts[i];
+        }
+        return new URLSearchParams(location.search).get("video");
+    }
+    async function probeDailymotion() {
+        const id = dailymotionVideoId();
+        if (!id) return { error: "no Dailymotion video id" };
+        const api = "https://www.dailymotion.com/player/metadata/video/" + encodeURIComponent(id) +
+            "?embedder=" + encodeURIComponent(location.href);
+        const r = await fetch(api, { credentials: "include" });
+        const text = await r.text();
+        if (!r.ok) return { error: "HTTP " + r.status };
+        let data = null;
+        try { data = JSON.parse(text); } catch (e) { /* handled below */ }
+        if (!data || typeof data !== "object") return { error: "bad Dailymotion metadata" };
+        return { kind: "dailymotion_metadata", id, data };
+    }
+
+    async function probeSite(site) {
+        if (site === "dailymotion") {
+            try { return await probeDailymotion(); } catch (e) { return { error: String(e || "Dailymotion probe failed") }; }
+        }
+        if (site === "bilibili") {
+            try { return await probeBilibili(); } catch (e) { return { error: String(e || "Bilibili probe failed") }; }
+        }
+        if (site === "instagram") {
+            try { return await probeInstagram(); } catch (e) { return { error: String(e || "Instagram probe failed") }; }
+        }
+        if (site !== "rumble") return null;
+        const id = rumbleEmbedId();
+        if (!id) return { error: "no Rumble embed id" };
+        const api = "https://rumble.com/embedJS/u3/?request=video&ver=2&v=" + encodeURIComponent(id);
+        const r = await fetch(api, { credentials: "include" });
+        const text = await r.text();
+        if (!r.ok) return { error: "HTTP " + r.status };
+        try {
+            return { kind: "rumble_embed", id, data: JSON.parse(text) };
+        } catch (e) {
+            return { error: "bad Rumble metadata" };
+        }
+    }
+
     window.addEventListener("message", async (e) => {
         if (e.source !== window || !e.data || e.data.__wdm !== true) return;
+        if (e.data.probe === "site" && e.data.site) {
+            const site = String(e.data.site);
+            let data = null;
+            try { data = await probeSite(site); } catch (err) { data = { error: String(err || "probe failed") }; }
+            try {
+                window.postMessage(
+                    { __wdm: true, tok: e.data.tok, probed: "site", site, data },
+                    TARGET
+                );
+            } catch (err) { /* page is gone */ }
+            return;
+        }
         if (e.data.probe !== "yt" || !e.data.videoId) return;
         const vid = e.data.videoId;
         let data = null;

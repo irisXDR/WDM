@@ -29,6 +29,7 @@ const vm = require("node:vm");
 
 const source = fs.readFileSync(path.join(__dirname, "../extension/background.js"), "utf8");
 const videoSource = fs.readFileSync(path.join(__dirname, "../extension/video.js"), "utf8");
+const injectSource = fs.readFileSync(path.join(__dirname, "../extension/inject.js"), "utf8");
 const item = { id: 7, state: "in_progress", url: "https://example.invalid/sample.zip" };
 
 function worker(firefox = false) {
@@ -128,6 +129,10 @@ test("download handoff scopes the cookie lookup to the actual request hostname",
         ["https://cf-media.sndcdn.com/a.mp3", "https://soundcloud.com/", "https://soundcloud.com/a/b"],
         ["https://playback.media-streaming.soundcloud.cloud/x/playlist.m3u8", "https://soundcloud.com/", "https://soundcloud.com/a/b"],
         ["https://v1.pinimg.com/videos/v.mp4", "https://www.pinterest.com/", "https://www.pinterest.com/pin/1"],
+        ["https://player.odycdn.com/v.mp4", "https://odysee.com/", "https://odysee.com/@a/b"],
+        ["https://upos-sz-mirrorcosov.bilivideo.com/upgcxcode/v.m4s", "https://www.bilibili.com/", "https://www.bilibili.com/video/BV1test"],
+        ["https://upos-hz-mirrorakam.akamaized.net/upgcxcode/v.m4s", "https://www.bilibili.com/", "https://www.bilibili.com/video/BV1test"],
+        ["https://unrelated.akamaized.net/v", null, "https://www.bilibili.com/video/BV1test"],
         ["https://sub.googlevideo.com.example.invalid/movie", null],
         ["https://example.invalid/file?next=.googlevideo.com", null],
     ]) {
@@ -136,6 +141,60 @@ test("download handoff scopes the cookie lookup to the actual request hostname",
         assert.equal(sent.at(-1).cookie_url, scope || url);
         assert.equal(sent.at(-1).cookies, "session=" + new URL(scope || url).hostname);
     }
+});
+
+test("a failed native manifest fetch retries once through the browser network", async () => {
+    const { chrome, context } = worker();
+    context.navigator = { userAgent: "WDM manifest browser fixture" };
+    chrome.cookies = { getAll(_q, cb) { cb([]); } };
+    const manifest = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1000\nv/index.m3u8\n";
+    const sent = [];
+    context.sendToApp = (req, cb) => {
+        sent.push(req);
+        if (sent.length === 1) return cb({ ok: false, err: "status code 403" });
+        cb({ ok: true, kind: "hls", rows: [{ id: "https://cdn.invalid/final/v/index.m3u8", label: "MP4" }],
+            self_contained_renditions: true });
+    };
+    const fetches = [];
+    context.fetch = async (url, opts) => {
+        fetches.push([url, opts]);
+        return {
+            ok: true,
+            url: "https://cdn.invalid/final/master.m3u8",
+            headers: { get: () => null },
+            text: async () => manifest,
+        };
+    };
+    const rows = await new Promise((resolve) => context.ladderFor({
+        tabId: 44, frameId: 0, documentId: "doc", url: "https://director.invalid/master.m3u8",
+        referer: "https://www.dailymotion.com/video/x",
+    }, resolve));
+    assert.equal(rows.length, 1);
+    assert.equal(sent.length, 2);
+    assert.equal(sent[0].body, undefined);
+    assert.equal(sent[1].body, manifest);
+    assert.equal(sent[1].body_url, "https://cdn.invalid/final/master.m3u8");
+    assert.equal(fetches.length, 1);
+    assert.equal(fetches[0][0], "https://director.invalid/master.m3u8");
+    assert.equal(fetches[0][1].credentials, "include");
+});
+
+test("the Instagram probe accepts current boot-data LSD token shapes", () => {
+    const cut = (name, next) => {
+        const start = injectSource.indexOf(`function ${name}(`);
+        const end = injectSource.indexOf(`function ${next}(`, start);
+        assert.ok(start >= 0 && end > start, `${name} missing`);
+        return injectSource.slice(start, end);
+    };
+    const instagramLsdToken = vm.runInNewContext(
+        `${cut("htmlJsonString", "instagramLsdToken")}\n${cut("instagramLsdToken", "instagramShortcode")}\ninstagramLsdToken`,
+        {},
+    );
+    assert.equal(instagramLsdToken('["LSD",[],{"token":"boot-token"},323]'), "boot-token");
+    assert.equal(instagramLsdToken('[\\"LSD\\",[],{\\"token\\":\\"escaped-token\\"},323]'), "escaped-token");
+    assert.equal(instagramLsdToken(`['LSD',[],{'token':'quoted-token'},323]`), "quoted-token");
+    assert.equal(instagramLsdToken('{"lsd":"direct-token"}'), "direct-token");
+    assert.equal(instagramLsdToken("<html></html>"), null);
 });
 
 test("site extraction forwards page HTML, cookies and browser identity", async () => {
@@ -173,6 +232,160 @@ test("site extraction forwards page HTML, cookies and browser identity", async (
     assert.equal(sent[0].cookies, "auth_token=secret; ct0=csrf");
     assert.equal(sent[0].cookie_url, page);
     assert.equal(sent[0].user_agent, "WDM X browser fixture");
+});
+
+test("a Rumble extraction uses the browser page network proactively", async () => {
+    const { chrome, context, message } = worker();
+    const page = "https://rumble.com/v7hs16e-cleanest-street-food-in-china.html";
+    const tab = { id: 45, url: page, title: "Rumble fixture" };
+    const frame = { tab, frameId: 0, documentId: "doc", url: page };
+    context.navigator = { userAgent: "WDM Rumble browser fixture" };
+    context.getRules = async () => ({});
+    context.updateBadge = () => {};
+    chrome.tabs.get = (_, cb) => cb(tab);
+    const pageMessages = [];
+    chrome.tabs.sendMessage = (id, msg, options, cb) => {
+        pageMessages.push(msg);
+        if (msg.wdm === "page_html") return cb({ html: "<html>rumble watch</html>" });
+        if (msg.wdm === "site_probe") {
+            assert.equal(msg.site, "rumble");
+            return cb({ data: { kind: "rumble_embed", data: { ua: {
+                hls: { 360: { url: "https://rumble.com/hls-vod/x/playlist-360.m3u8", meta: { h: 360 } } },
+                audio: { 192: { url: "https://hugh.cdn.rumble.cloud/audio.aac", meta: { bitrate: 192 } } },
+            } } } });
+        }
+        cb(null);
+    };
+    chrome.cookies = { getAll({ url }, cb) { cb([{ name: "rumble", value: new URL(url).hostname }]); } };
+    const sent = [];
+    context.sendToApp = (req, cb) => {
+        if (req.cmd === "media_ladder") return cb({ ok: false, err: "manifest unavailable" });
+        sent.push(req);
+        assert.equal(req.cmd, "site_media");
+        assert.equal(req.probe.kind, "rumble_embed");
+        cb({ ok: true, rows: [
+            { url: "https://rumble.com/hls-vod/x/playlist-360.m3u8", label: "HLS 360p", kind: "hls", height: 360 },
+            { url: "https://hugh.cdn.rumble.cloud/audio.aac", label: "AAC audio 192k", kind: "aac" },
+        ] });
+    };
+    const { list } = await message({ wdm: "media_list_for" }, frame);
+    assert.equal(sent.length, 1);
+    assert.deepEqual(pageMessages.map((m) => m.wdm), ["page_html", "site_probe"]);
+    assert.ok(list.some((m) => m.url === "https://rumble.com/hls-vod/x/playlist-360.m3u8"));
+    assert.ok(list.some((m) => m.url === "https://hugh.cdn.rumble.cloud/audio.aac" && m.mime === "audio/aac"));
+});
+
+test("an Instagram extraction can use the page's GraphQL probe", async () => {
+    const { chrome, context, message } = worker();
+    const page = "https://www.instagram.com/reel/C6kq4auLanf/";
+    const tab = { id: 46, url: page, title: "Instagram fixture" };
+    const frame = { tab, frameId: 0, documentId: "doc", url: page };
+    context.navigator = { userAgent: "WDM Instagram browser fixture" };
+    context.getRules = async () => ({});
+    context.updateBadge = () => {};
+    chrome.tabs.get = (_, cb) => cb(tab);
+    const pageMessages = [];
+    chrome.tabs.sendMessage = (id, msg, options, cb) => {
+        pageMessages.push(msg);
+        if (msg.wdm === "page_html") return cb({ html: "<html>empty instagram shell</html>" });
+        if (msg.wdm === "site_probe") {
+            assert.equal(msg.site, "instagram");
+            return cb({ data: { kind: "instagram_media", id: "C6kq4auLanf", data: {
+                video_versions: [{ url: "https://cdn.example/reel.mp4", height: 720 }],
+            } } });
+        }
+        cb(null);
+    };
+    chrome.cookies = { getAll(_q, cb) { cb([]); } };
+    const sent = [];
+    context.sendToApp = (req, cb) => {
+        sent.push(req);
+        assert.equal(req.cmd, "site_media");
+        assert.equal(req.probe.kind, "instagram_media");
+        cb({ ok: true, rows: [{ url: "https://cdn.example/reel.mp4", label: "MP4 720p HD", kind: "mp4", height: 720 }] });
+    };
+    const { list } = await message({ wdm: "media_list_for" }, frame);
+    assert.equal(sent.length, 1);
+    assert.deepEqual(pageMessages.map((m) => m.wdm), ["page_html", "site_probe"]);
+    assert.equal(list[0].url, "https://cdn.example/reel.mp4");
+});
+
+test("a Dailymotion extraction uses browser metadata proactively", async () => {
+    const { chrome, context, message } = worker();
+    const page = "https://www.dailymotion.com/video/x5kesuj";
+    const tab = { id: 47, url: page, title: "Dailymotion fixture" };
+    const frame = { tab, frameId: 0, documentId: "doc", url: page };
+    context.navigator = { userAgent: "WDM Dailymotion browser fixture" };
+    context.getRules = async () => ({});
+    context.updateBadge = () => {};
+    chrome.tabs.get = (_, cb) => cb(tab);
+    const pageMessages = [];
+    chrome.tabs.sendMessage = (id, msg, options, cb) => {
+        pageMessages.push(msg);
+        if (msg.wdm === "site_probe") {
+            assert.equal(msg.site, "dailymotion");
+            return cb({ data: { kind: "dailymotion_metadata", id: "x5kesuj", data: {
+                qualities: { auto: [{ type: "application/x-mpegURL", url: "https://dm.example/master.m3u8" }] },
+            } } });
+        }
+        cb(null);
+    };
+    chrome.cookies = { getAll(_q, cb) { cb([]); } };
+    const sent = [];
+    context.sendToApp = (req, cb) => {
+        sent.push(req);
+        if (req.cmd === "media_ladder") return cb({ ok: false, err: "director unavailable" });
+        assert.equal(req.cmd, "site_media");
+        assert.equal(req.probe.kind, "dailymotion_metadata");
+        cb({ ok: true, rows: [{ url: "https://dm.example/master.m3u8", label: "HLS stream", kind: "hls" }] });
+    };
+    const { list } = await message({ wdm: "media_list_for" }, frame);
+    assert.equal(sent.filter((req) => req.cmd === "site_media").length, 1);
+    assert.deepEqual(pageMessages.map((m) => m.wdm), ["site_probe"]);
+    assert.equal(list[0].url, "https://dm.example/master.m3u8");
+});
+
+test("site rows carry a separate audio partner into the paired handoff", async () => {
+    const { chrome, context, message } = worker();
+    const page = "https://www.bilibili.com/video/BV1test";
+    const tab = { id: 44, url: page, title: "Bilibili fixture" };
+    const frame = { tab, frameId: 0, documentId: "doc", url: page };
+    context.navigator = { userAgent: "WDM Bilibili browser fixture" };
+    context.getRules = async () => ({});
+    context.updateBadge = () => {};
+    chrome.tabs.get = (_, cb) => cb(tab);
+    chrome.tabs.sendMessage = (id, msg, options, cb) => {
+        if (msg.wdm === "site_probe") {
+            assert.equal(msg.site, "bilibili");
+            return cb({ data: { kind: "bilibili_playinfo", data: { dash: { video: [], audio: [] } } } });
+        }
+        cb({ html: "<html>bilibili</html>" });
+    };
+    chrome.cookies = { getAll({ url }, cb) { cb([{ name: "SESSDATA", value: "session" }]); } };
+    const sent = [];
+    context.sendToApp = (req, cb) => {
+        sent.push(req);
+        if (req.cmd === "site_media") {
+            assert.equal(req.probe.kind, "bilibili_playinfo");
+            return cb({ ok: true, rows: [
+            { url: "https://upos.example/video.m4s", label: "MP4 1080p · video only", kind: "mp4", height: 1080,
+                audio: "https://upos.example/audio.m4s" },
+            { url: "https://upos.example/audio.m4s", label: "M4A audio 128k", kind: "m4a" },
+        ] });
+        }
+        if (req.cmd === "add") return cb({ ok: true, id: 1 });
+        cb({ ok: true });
+    };
+    const { list } = await message({ wdm: "media_list_for" }, frame);
+    assert.equal(list[0].audio, "https://upos.example/audio.m4s");
+    const reply = await message({ ...list[0], wdm: "download_media", tabId: tab.id, frameId: 0,
+        documentId: frame.documentId, referer: page }, {});
+    assert.equal(reply.ok, true);
+    const add = sent.find((req) => req.cmd === "add");
+    assert.equal(add.url, "https://upos.example/video.m4s");
+    assert.equal(add.audio, "https://upos.example/audio.m4s");
+    assert.equal(add.referer, page);
+    assert.equal(add.filename, "Bilibili fixture.mp4");
 });
 
 for (const [protocol, mime] of [
@@ -388,6 +601,28 @@ test("numbered TS files, HLS segments and clear alternatives stay distinct in th
     assert.ok(list.some((m) => m.url === base+"lesson1.ts"));
     assert.ok(list.some((m) => m.variant === "wdm:hls-original-ts" && m.filename === ".ts"));
     assert.ok(!list.some((m) => /piece1\.ts|protected\.mpd/.test(m.url)));
+});
+
+test("an audio-only HLS playlist is offered and handed off as M4A", async () => {
+    const { context, message } = worker();
+    context.getRules = async () => ({});
+    context.pageCtx = (_, cb) => cb({});
+    context.updateBadge = () => {};
+    const adds = [];
+    context.sendToApp = (req, cb) => {
+        if (req.cmd === "add") { adds.push(req); return cb({ ok: true, id: 1 }); }
+        assert.equal(req.cmd, "media_ladder");
+        cb({ ok: true, rows: [{ id: req.url, label: "M4A audio", audio_only: true }] });
+    };
+    const url = "https://cdn.invalid/aac_160k/playlist.m3u8";
+    const frame = { tab: { id: 25, url: "https://music.invalid/track", title: "Track" }, frameId: 0, documentId: "one", url: "https://music.invalid/track" };
+    await message({ wdm: "sniffed", url, mime: "application/vnd.apple.mpegurl", kind: "manifest",
+        body: "#EXTM3U\n#EXTINF:10,\ndata0.m4s\n#EXT-X-ENDLIST" }, frame);
+    const { list } = await message({ wdm: "media_list_for" }, frame);
+    assert.equal(list[0].audioOnly, true);
+    assert.equal(list[0].filename, ".m4a");
+    assert.equal((await message({ wdm: "video_dl", src: url, variant: url, filename: list[0].filename }, frame)).ok, true);
+    assert.equal(adds[0].filename, "Track.m4a");
 });
 
 test("an embedded YouTube player and the toolbar offer and pair the same MP4 tracks", async () => {
@@ -697,6 +932,11 @@ test("HLS panel downloads a lone rendition and uses the master's named quality w
     const combined = (await menu()).list;
     assert.deepEqual(Array.from(combined, (m) => [m.url, m.variant, m.label]).sort(),
         [[master, single, "MP4 720p HD"], [single, "wdm:hls-original-ts", "MPEG-TS (original) 720p"]].sort());
+    const rendition = combined.find((m) => m.url === master);
+    await message({ wdm: "video_dl", src: rendition.url, variant: rendition.variant,
+        filename: rendition.filename, selfContained: rendition.selfContained,
+        audioRendition: rendition.audioRendition, subtitle: rendition.subtitle }, frame);
+    assert.deepEqual([adds[1].url, adds[1].variant, adds[1].filename], [single, undefined, "Lesson.mp4"]);
 });
 
 test("HLS Matroska and MPEG-TS with AAC retain the master playlist", async () => {

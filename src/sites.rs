@@ -23,7 +23,8 @@
 //! Site extractors for pages whose players build streams from page data or
 //! private site APIs instead of a plain media URL: Vimeo, Dailymotion,
 //! Facebook, Instagram, VK, OK.ru, X/Twitter, Reddit, TikTok, Twitch,
-//! Streamable, Rumble, SoundCloud, BitChute and Pinterest.
+//! Streamable, Rumble, SoundCloud, BitChute, Pinterest, Odysee/LBRY,
+//! Tumblr and Bilibili.
 //!
 //! Some sites publish a player/config API WDM can fetch itself; others embed
 //! stream addresses in the page, so the extension hands that HTML over with
@@ -105,12 +106,14 @@ pub(crate) fn validate_media_site_rules(raw: MediaSiteRules) -> Result<MediaSite
 pub struct SiteMedia {
     pub url: String,
     pub label: String,
-    /// "mp4" (a complete file), "hls" / "dash" (a manifest) or
-    /// "subtitle".
+    /// "mp4" (a complete file), an audio-file kind, "hls" / "dash"
+    /// (a manifest) or "subtitle".
     pub kind: &'static str,
     pub height: Option<u32>,
     /// Subtitle language.
     pub lang: Option<String>,
+    /// Separate audio for adaptive video-only files (Bilibili DASH).
+    pub audio: Option<String>,
 }
 
 /// Everything an extractor may use: the page as the browser has it,
@@ -122,6 +125,10 @@ pub struct SiteCtx<'a> {
     pub html: Option<&'a str>,
     pub cookies: Option<&'a str>,
     pub user_agent: Option<&'a str>,
+    /// Site API data the browser page itself fetched in its own network,
+    /// session and TLS context (used preferentially for anti-bot/session/
+    /// TLS-sensitive extractors).
+    pub probe: Option<&'a Value>,
     pub agent: &'a ureq::Agent,
 }
 
@@ -171,9 +178,15 @@ pub enum Site {
     SoundCloud,
     BitChute,
     Pinterest,
+    Odysee,
+    Tumblr,
+    Bilibili,
 }
 
 pub fn site_of(page: &str) -> Option<Site> {
+    if page.starts_with("lbry://") {
+        return Some(Site::Odysee);
+    }
     let host = crate::util::host_of(page).to_ascii_lowercase();
     let is = |d: &str| host == d || host.ends_with(&format!(".{d}"));
     Some(if is("vimeo.com") {
@@ -206,6 +219,12 @@ pub fn site_of(page: &str) -> Option<Site> {
         Site::BitChute
     } else if pinterest_host(&host) {
         Site::Pinterest
+    } else if odysee_host(&host) {
+        Site::Odysee
+    } else if is("tumblr.com") {
+        Site::Tumblr
+    } else if is("bilibili.com") || is("b23.tv") {
+        Site::Bilibili
     } else {
         return None;
     })
@@ -227,13 +246,26 @@ pub fn extract(ctx: &SiteCtx<'_>) -> Result<Vec<SiteMedia>, String> {
             vimeo_rows(&cfg)
         }
         Site::Dailymotion => {
-            let id =
-                dailymotion_id(ctx.page).ok_or("no Dailymotion video id in the address")?;
-            let meta = get_json(
-                ctx,
-                &format!("https://www.dailymotion.com/player/metadata/video/{id}"),
-                "dailymotion.com",
-            )?;
+            let probed = ctx
+                .probe
+                .filter(|p| p["kind"].as_str() == Some("dailymotion_metadata"))
+                .and_then(|p| p.get("data"))
+                .filter(|d| d.is_object())
+                .cloned();
+            let meta = match probed {
+                Some(meta) => meta,
+                None => {
+                    let id = dailymotion_id(ctx.page)
+                        .ok_or("no Dailymotion video id in the address")?;
+                    let embedder: String =
+                        url::form_urlencoded::byte_serialize(ctx.page.as_bytes()).collect();
+                    get_json(
+                        ctx,
+                        &format!("https://www.dailymotion.com/player/metadata/video/{id}?embedder={embedder}"),
+                        "dailymotion.com",
+                    )?
+                }
+            };
             if let Some(e) = meta.get("error") {
                 return Err(e["message"]
                     .as_str()
@@ -243,18 +275,21 @@ pub fn extract(ctx: &SiteCtx<'_>) -> Result<Vec<SiteMedia>, String> {
             dailymotion_rows(&meta)
         }
         Site::Facebook => facebook_rows(ctx.html.ok_or("the page wasn't sent")?),
-        Site::Instagram => instagram_rows(ctx.html.ok_or("the page wasn't sent")?),
+        Site::Instagram => instagram_rows_for(ctx)?,
         Site::Vk => vk_rows(ctx.html.ok_or("the page wasn't sent")?),
         Site::Ok => ok_rows(ctx.html.ok_or("the page wasn't sent")?),
         Site::Twitter => twitter_rows(ctx)?,
         Site::Reddit => reddit_rows(ctx)?,
         Site::TikTok => tiktok_rows(ctx)?,
-        Site::Twitch => twitch_vod_rows(ctx)?,
+        Site::Twitch => twitch_rows(ctx)?,
         Site::Streamable => streamable_rows(ctx)?,
         Site::Rumble => rumble_rows(ctx)?,
         Site::SoundCloud => soundcloud_rows(ctx)?,
         Site::BitChute => bitchute_rows(ctx)?,
         Site::Pinterest => pinterest_rows(ctx)?,
+        Site::Odysee => odysee_rows(ctx)?,
+        Site::Tumblr => tumblr_rows(ctx)?,
+        Site::Bilibili => bilibili_rows(ctx)?,
     };
     if rows.is_empty() {
         return Err("no downloadable video found on this page".into());
@@ -314,6 +349,7 @@ pub fn vimeo_rows(cfg: &Value) -> Vec<SiteMedia> {
                 kind: "mp4",
                 height: h,
                 lang: None,
+                audio: None,
             });
         }
     }
@@ -332,6 +368,7 @@ pub fn vimeo_rows(cfg: &Value) -> Vec<SiteMedia> {
             kind: "hls",
             height: None,
             lang: None,
+            audio: None,
         });
     }
     rows
@@ -384,6 +421,7 @@ pub fn dailymotion_rows(meta: &Value) -> Vec<SiteMedia> {
                         kind: "mp4",
                         height: name.parse().ok(),
                         lang: None,
+                        audio: None,
                     });
                 }
             }
@@ -395,6 +433,7 @@ pub fn dailymotion_rows(meta: &Value) -> Vec<SiteMedia> {
                 kind: "hls",
                 height: None,
                 lang: None,
+                audio: None,
             });
         }
     }
@@ -427,6 +466,7 @@ pub fn dailymotion_rows(meta: &Value) -> Vec<SiteMedia> {
                     kind: "subtitle",
                     height: None,
                     lang: Some(lang.clone()),
+                    audio: None,
                 });
             }
         }
@@ -463,6 +503,20 @@ pub fn twitter_id(page: &str) -> Option<String> {
         }
     }
     None
+}
+
+/// The one-based `/video/<n>` selection in an X post URL. Without it the
+/// rows represent every video in the post (WDM's flat quality-list analogue
+/// of yt-dlp's multi-video playlist); with it only that video is offered.
+fn twitter_video_index(page: &str) -> Option<usize> {
+    let u = url::Url::parse(page).ok()?;
+    let segs: Vec<&str> = u.path_segments()?.filter(|s| !s.is_empty()).collect();
+    segs.windows(2).find_map(|pair| {
+        (pair[0] == "video" && !pair[1].is_empty() && pair[1].bytes().all(|b| b.is_ascii_digit()))
+            .then(|| pair[1].parse().ok())
+            .flatten()
+            .filter(|n| *n > 0)
+    })
 }
 
 fn cookie_value<'a>(cookies: Option<&'a str>, name: &str) -> Option<&'a str> {
@@ -751,6 +805,7 @@ fn push_twitter_variant(
                 kind: "hls",
                 height: None,
                 lang: None,
+                audio: None,
             },
         );
     } else if ct.starts_with("video/mp4") || url.contains(".mp4") {
@@ -771,16 +826,30 @@ fn finish_twitter_rows(mut mp4s: Vec<SiteMedia>, streams: Vec<SiteMedia>) -> Vec
 }
 
 /// The variants in X's `video_info`: progressive MP4 files plus the HLS
-/// playlist. Progressive rows are ordered best-first.
-pub fn twitter_rows_from_result(result: &Value) -> Vec<SiteMedia> {
+/// playlist. Progressive rows are ordered best-first. `selected` is the
+/// one-based `/video/<n>` choice when the page URL has one.
+fn twitter_rows_from_result_selected(result: &Value, selected: Option<usize>) -> Vec<SiteMedia> {
     let mut media = vec![];
     collect_twitter_media(result, &mut media);
+    let indexed: Vec<(usize, Value)> = match selected {
+        Some(index) => media
+            .get(index.saturating_sub(1))
+            .filter(|m| m["type"].as_str() != Some("photo"))
+            .map(|m| vec![(index, m.clone())])
+            .unwrap_or_default(),
+        None => media
+            .into_iter()
+            .enumerate()
+            .filter(|(_, m)| m["type"].as_str() != Some("photo"))
+            .map(|(i, m)| (i + 1, m))
+            .collect(),
+    };
+    let multiple = indexed.len() > 1;
     let mut mp4s = vec![];
     let mut streams = vec![];
-    for m in media {
-        if m["type"].as_str() == Some("photo") {
-            continue;
-        }
+    for (index, m) in indexed {
+        let mut media_mp4s = vec![];
+        let mut media_streams = vec![];
         for v in m
             .pointer("/video_info/variants")
             .and_then(Value::as_array)
@@ -791,15 +860,26 @@ pub fn twitter_rows_from_result(result: &Value) -> Vec<SiteMedia> {
                 continue;
             };
             push_twitter_variant(
-                &mut mp4s,
-                &mut streams,
+                &mut media_mp4s,
+                &mut media_streams,
                 u,
                 v["content_type"].as_str().unwrap_or(""),
                 v["bitrate"].as_u64(),
             );
         }
+        if multiple {
+            for row in media_mp4s.iter_mut().chain(media_streams.iter_mut()) {
+                row.label.push_str(&format!(" · video {index}"));
+            }
+        }
+        mp4s.extend(media_mp4s);
+        streams.extend(media_streams);
     }
     finish_twitter_rows(mp4s, streams)
+}
+
+pub fn twitter_rows_from_result(result: &Value) -> Vec<SiteMedia> {
+    twitter_rows_from_result_selected(result, None)
 }
 
 fn twitter_card_value(result: &Value, wanted: &str) -> Option<String> {
@@ -835,6 +915,7 @@ fn twitter_card_hls_rows(result: &Value) -> Vec<SiteMedia> {
                     kind: "hls",
                     height: None,
                     lang: None,
+                    audio: None,
                 },
             );
         }
@@ -929,7 +1010,13 @@ fn twitter_vmap_rows(ctx: &SiteCtx<'_>, url: &str) -> Result<Vec<SiteMedia>, Str
 /// Ordinary tweet media plus card video rows. Card VMAP failures are not
 /// fatal when the card already exposed an HLS address or the tweet had media.
 fn twitter_rows_for_result(ctx: &SiteCtx<'_>, result: &Value) -> Vec<SiteMedia> {
-    let mut rows = twitter_rows_from_result(result);
+    let selected = twitter_video_index(ctx.page);
+    let mut rows = twitter_rows_from_result_selected(result, selected);
+    // `/video/<n>` names one media entity; card video rows are other media
+    // in the post and must not leak back into that explicit selection.
+    if selected.is_some() && !rows.is_empty() {
+        return rows;
+    }
     rows.extend(twitter_card_hls_rows(result));
     let mut errors = vec![];
     for url in twitter_card_vmap_urls(result) {
@@ -1049,6 +1136,214 @@ fn twitter_rows(ctx: &SiteCtx<'_>) -> Result<Vec<SiteMedia>, String> {
     }
 }
 
+// -------------------------------------------------------------- Odysee / LBRY
+
+fn odysee_host(host: &str) -> bool {
+    host_within(host, "odysee.com") || host_within(host, "lbry.tv") || host == "lbry"
+}
+
+/// Canonical `lbry://` URI for a watch/download/embed URL. LBRY accepts
+/// `#` as the claim separator in API calls even though the web uses `:`.
+fn odysee_uri(page: &str) -> Option<String> {
+    if let Some(rest) = page.strip_prefix("lbry://") {
+        return (!rest.is_empty()).then(|| format!("lbry://{rest}"));
+    }
+    let u = url::Url::parse(page).ok()?;
+    let mut path = u.path().trim_start_matches('/').to_string();
+    for prefix in ["$/download/", "$/embed/"] {
+        if let Some(rest) = path.strip_prefix(prefix) {
+            path = rest.to_string();
+        }
+    }
+    if path.is_empty() || path.starts_with("$/") {
+        return None;
+    }
+    let path = percent_decode(&path);
+    let id = if path.starts_with('@') {
+        path.replace(':', "#")
+    } else {
+        path.replace('/', ":")
+    };
+    (!id.is_empty()).then(|| format!("lbry://{id}"))
+}
+
+fn odysee_api(ctx: &SiteCtx<'_>, method: &str, params: Value) -> Result<Value, String> {
+    let body = serde_json::json!({"method": method, "params": params}).to_string();
+    let mut req = site_request(ctx, "POST", "https://api.lbry.tv/api/v1/proxy", "odysee.com")
+        .set("Accept", "application/json")
+        .set("Content-Type", "application/json-rpc");
+    if let Some(token) = cookie_value(ctx.cookies, "auth_token") {
+        req = req.set("x-lbry-auth-token", token);
+    }
+    let data = json_answer(req.send_string(&body), "Odysee API")?;
+    if data["error"].is_object() {
+        let code = data["error"]["code"].as_str().unwrap_or("error");
+        let msg = data["error"]["message"].as_str().unwrap_or("Odysee request failed");
+        return Err(format!("Odysee API says: {code} - {msg}"));
+    }
+    Ok(data["result"].clone())
+}
+
+fn odysee_kind(media_type: &str, stream_type: &str) -> &'static str {
+    let mt = media_type.to_ascii_lowercase();
+    if stream_type == "audio" || mt.starts_with("audio/") {
+        if mt.contains("mpeg") || mt.contains("mp3") {
+            "mp3"
+        } else if mt.contains("mp4") || mt.contains("aac") {
+            "m4a"
+        } else if mt.contains("opus") || mt.contains("ogg") {
+            "opus"
+        } else {
+            "audio"
+        }
+    } else if mt.contains("webm") {
+        "webm"
+    } else {
+        "mp4"
+    }
+}
+
+/// Whether a final response target is HLS rather than the original file.
+/// Odysee's player API often redirects to `.m3u8`; the v3 endpoint either
+/// serves the uploaded file directly or takes the same HLS path.
+fn odysee_hls_answer(final_url: &str, content_type: Option<&str>) -> bool {
+    let path_is_hls = url::Url::parse(final_url)
+        .map(|u| u.path().to_ascii_lowercase().ends_with(".m3u8"))
+        .unwrap_or_else(|_| final_url.to_ascii_lowercase().contains(".m3u8"));
+    path_is_hls || content_type.is_some_and(|t| {
+        let t = t.to_ascii_lowercase();
+        t.contains("mpegurl") || t.contains("vnd.apple.mpegurl")
+    })
+}
+
+/// The `get` RPC accepts the same signed-claim parameters the browser URL
+/// carries. yt-dlp forwards them verbatim; dropping them makes signed
+/// member/paid claims look unavailable.
+fn odysee_get_params(page: &str, uri: &str) -> Value {
+    let mut params = serde_json::json!({"uri": uri});
+    if let Ok(u) = url::Url::parse(page) {
+        for (key, value) in u.query_pairs() {
+            if matches!(key.as_ref(), "signature" | "signature_ts") {
+                params[key.as_ref()] = Value::String(value.into_owned());
+            }
+        }
+    }
+    params
+}
+
+/// Odysee's LBRY RPC resolves the canonical claim, then `get` returns the
+/// player streaming address. Follow yt-dlp's two-step classification: a
+/// validated v3 address is the original upload when it does not end at HLS,
+/// while a HEAD on the player address reveals the transcoded HLS target.
+fn odysee_rows(ctx: &SiteCtx<'_>) -> Result<Vec<SiteMedia>, String> {
+    let uri = odysee_uri(ctx.page).ok_or("no Odysee video in the address")?;
+    let resolved = odysee_api(ctx, "resolve", serde_json::json!({"urls": uri.clone()}))?;
+    let claim = resolved[&uri].clone();
+    if claim["error"].is_object() {
+        return Err(claim["error"]["message"].as_str().unwrap_or("Odysee claim unavailable").into());
+    }
+    let stream_type = claim["value"]["stream_type"].as_str().unwrap_or("");
+    let value_type = claim["value_type"].as_str().unwrap_or("");
+    if !matches!(stream_type, "video" | "audio") {
+        // A channel/livestream claim has no file stream_type of its own:
+        // ask Odysee's live service for the channel's active HLS address.
+        if value_type == "stream" && stream_type != "binary" {
+            let channel = claim["signing_channel"]["claim_id"]
+                .as_str()
+                .or_else(|| claim["claim_id"].as_str())
+                .ok_or("no Odysee live channel in this claim")?;
+            let api = format!(
+                "https://api.odysee.live/livestream/is_live?channel_claim_id={channel}"
+            );
+            let data = json_answer(
+                site_request(ctx, "GET", &api, "odysee.com").call(),
+                "Odysee live API",
+            )?;
+            let live = &data["data"];
+            if !live["Live"].as_bool().unwrap_or(false) {
+                return Err("this Odysee stream is not live".into());
+            }
+            let video = live["VideoURL"]
+                .as_str()
+                .filter(|u| u.starts_with("https://"))
+                .ok_or("Odysee live stream did not return a video address")?;
+            if !odysee_hls_answer(video, None) {
+                return Err("Odysee live stream is not HLS".into());
+            }
+            return Ok(vec![SiteMedia {
+                url: video.into(),
+                label: "Live HLS stream".into(),
+                kind: "hls",
+                height: None,
+                lang: None,
+                audio: None,
+            }]);
+        }
+        return Err("this Odysee claim is not downloadable video or audio".into());
+    }
+
+    let got = odysee_api(ctx, "get", odysee_get_params(ctx.page, &uri))?;
+    let streaming = got["streaming_url"]
+        .as_str()
+        .filter(|u| u.starts_with("https://"))
+        .ok_or("Odysee did not return a streaming address")?;
+    let media_type = claim["value"]["source"]["media_type"].as_str().unwrap_or("");
+    let h = claim["value"]["video"]["height"].as_u64().map(|n| n as u32);
+    let mut rows: Vec<SiteMedia> = vec![];
+
+    // A v3 API URL returns the original upload. Validate it as yt-dlp does:
+    // if the request finally lands on HLS, it is just the transcoded player
+    // path and must not become a bogus progressive row.
+    let direct = {
+        let mut out = streaming.to_string();
+        for version in ["v1", "v2", "v4", "v5", "v6"] {
+            out = out.replace(&format!("/api/{version}/"), "/api/v3/");
+        }
+        out
+    };
+    let direct_is_file = site_request(ctx, "GET", &direct, "odysee.com")
+        .set("Referer", "https://odysee.com/")
+        .call()
+        .ok()
+        .is_some_and(|resp| {
+            !odysee_hls_answer(resp.get_url(), resp.header("Content-Type"))
+        });
+    if direct_is_file {
+        push_media_row(&mut rows, SiteMedia {
+            url: direct,
+            label: "Original upload".into(),
+            kind: odysee_kind(media_type, stream_type),
+            height: h,
+            lang: None,
+            audio: None,
+        });
+    }
+
+    // HEAD follows the player endpoint's redirect without downloading the
+    // stream. Only expose the final HLS address; when there is no redirect
+    // answer the validated original row above is still the downloadable file.
+    if let Ok(resp) = site_request(ctx, "HEAD", streaming, "odysee.com")
+        .set("Referer", "https://odysee.com/")
+        .call()
+    {
+        let final_url = resp.get_url().to_string();
+        if odysee_hls_answer(&final_url, resp.header("Content-Type")) {
+            push_media_row(&mut rows, SiteMedia {
+                url: final_url,
+                label: "HLS stream".into(),
+                kind: "hls",
+                height: None,
+                lang: None,
+                audio: None,
+            });
+        }
+    }
+    if rows.is_empty() {
+        return Err("no downloadable Odysee media found".into());
+    }
+    Ok(rows)
+}
+
 // -------------------------------------------------------------- Pinterest
 
 fn pinterest_host(host: &str) -> bool {
@@ -1103,6 +1398,7 @@ fn pinterest_rows_from_data(data: &Value) -> Vec<SiteMedia> {
                     kind: "hls",
                     height: None,
                     lang: None,
+                    audio: None,
                 });
             } else {
                 let h = format["height"].as_u64().map(|n| n as u32);
@@ -1174,6 +1470,7 @@ fn bitchute_rows(ctx: &SiteCtx<'_>) -> Result<Vec<SiteMedia>, String> {
             kind: "hls",
             height: None,
             lang: None,
+            audio: None,
         }
     } else {
         mp4_row(media.into(), "MP4".into(), None)
@@ -1439,6 +1736,7 @@ fn soundcloud_rows(ctx: &SiteCtx<'_>) -> Result<Vec<SiteMedia>, String> {
                     kind: "audio",
                     height: None,
                     lang: None,
+                    audio: None,
                 });
             }
         }
@@ -1513,6 +1811,7 @@ fn soundcloud_rows(ctx: &SiteCtx<'_>) -> Result<Vec<SiteMedia>, String> {
             kind: if protocol == "hls" { "hls" } else { soundcloud_direct_kind(&codec) },
             height: None,
             lang: None,
+            audio: None,
         });
     }
     if rows.is_empty() {
@@ -1620,6 +1919,12 @@ fn reddit_rows_from_html(html: &str) -> Vec<SiteMedia> {
             .map(|n| start + n + 1)
             .unwrap_or(html.len());
         let tag = &html[start..end];
+        // Reddit inserts promoted videos with the same custom element.
+        // They are ads, not the post the user opened.
+        if tag.to_ascii_lowercase().contains("post-promoted") {
+            pos = end;
+            continue;
+        }
         if let Some(u) = html_tag_attr(tag, "src") {
             if u.contains("HLSPlaylist.m3u8") && !rows.iter().any(|r| r.url == u) {
                 rows.push(SiteMedia {
@@ -1628,6 +1933,7 @@ fn reddit_rows_from_html(html: &str) -> Vec<SiteMedia> {
                     kind: "hls",
                     height: None,
                     lang: None,
+                    audio: None,
                 });
             }
         }
@@ -1639,6 +1945,7 @@ fn reddit_rows_from_html(html: &str) -> Vec<SiteMedia> {
                     kind: "subtitle",
                     height: None,
                     lang: Some("en".into()),
+                    audio: None,
                 });
             }
         }
@@ -1676,6 +1983,7 @@ fn reddit_rows_from_post(post: &Value) -> Vec<SiteMedia> {
             kind: "hls",
             height: None,
             lang: None,
+            audio: None,
         });
     }
     let dash = reddit_url(rv, "dash_url")
@@ -1687,6 +1995,7 @@ fn reddit_rows_from_post(post: &Value) -> Vec<SiteMedia> {
             kind: "dash",
             height: None,
             lang: None,
+            audio: None,
         });
     }
     rows
@@ -1780,15 +2089,35 @@ fn rumble_push_file(rows: &mut Vec<SiteMedia>, format_type: &str, info: &Value, 
                 kind: "webm",
                 height: h,
                 lang: None,
+                audio: None,
             });
         }
         "hls" => rows.push(SiteMedia {
             url: u.into(),
-            label: "HLS stream".into(),
+            label: h
+                .map(|h| format!("HLS {}", crate::dash::quality_name(h)))
+                .unwrap_or_else(|| "HLS stream".into()),
             kind: "hls",
-            height: None,
+            height: h,
             lang: None,
+            audio: None,
         }),
+        "audio" => {
+            let bitrate = meta["bitrate"]
+                .as_u64()
+                .or_else(|| meta["bitrate"].as_str().and_then(|s| s.parse().ok()));
+            let label = bitrate
+                .map(|b| format!("AAC audio {b}k"))
+                .unwrap_or_else(|| "AAC audio".into());
+            rows.push(SiteMedia {
+                url: u.into(),
+                label,
+                kind: "aac",
+                height: None,
+                lang: None,
+                audio: None,
+            });
+        }
         _ => {}
     }
 }
@@ -1816,7 +2145,16 @@ fn rumble_rows_from_embed(video: &Value) -> Vec<SiteMedia> {
 }
 
 fn rumble_rows(ctx: &SiteCtx<'_>) -> Result<Vec<SiteMedia>, String> {
-    let id = match rumble_embed_id(ctx.page) {
+    let probe = ctx
+        .probe
+        .filter(|p| p["kind"].as_str() == Some("rumble_embed"));
+    let probed = probe
+        .and_then(|p| p.get("data"))
+        .filter(|d| d.is_object());
+    let probe_id = probe
+        .and_then(|p| p["id"].as_str())
+        .filter(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_alphanumeric()));
+    let id = match rumble_embed_id(ctx.page).or_else(|| probe_id.map(str::to_string)) {
         Some(id) => id,
         None => {
             let owned;
@@ -1832,9 +2170,17 @@ fn rumble_rows(ctx: &SiteCtx<'_>) -> Result<Vec<SiteMedia>, String> {
         }
     };
     let api = format!("https://rumble.com/embedJS/u3/?request=video&ver=2&v={id}");
-    let data = get_json(ctx, &api, "rumble.com")?;
+    let data = match probed {
+        Some(data) => data.clone(),
+        None => get_json(ctx, &api, "rumble.com")?,
+    };
     let rows = rumble_rows_from_embed(&data);
     if rows.is_empty() {
+        if let Some(msg) = data.pointer("/sys/msg").and_then(Value::as_str) {
+            if !msg.is_empty() {
+                return Err(format!("Rumble says: {msg}"));
+            }
+        }
         return Err("no downloadable Rumble media found in the embed metadata".into());
     }
     Ok(rows)
@@ -1855,19 +2201,13 @@ fn streamable_id(page: &str) -> Option<String> {
 
 /// Streamable's public ajax metadata: progressive MP4 files keyed by
 /// quality names, exactly the small API yt-dlp uses for this site.
-fn streamable_rows(ctx: &SiteCtx<'_>) -> Result<Vec<SiteMedia>, String> {
-    let id = streamable_id(ctx.page).ok_or("no Streamable video id in the address")?;
-    let api = format!("https://ajax.streamable.com/videos/{id}");
-    let data = get_json(ctx, &api, "streamable.com")?;
-    if data["status"].as_u64() != Some(2) {
-        return Err("this Streamable video is unavailable or still processing".into());
-    }
+fn streamable_rows_from_data(data: &Value) -> Vec<SiteMedia> {
     let mut rows: Vec<SiteMedia> = vec![];
     if let Some(files) = data["files"].as_object() {
         for (name, f) in files {
             let Some(raw) = f["url"].as_str() else { continue };
             let u = if let Some(rest) = raw.strip_prefix("//") {
-                format!("https:{rest}")
+                format!("https://{rest}")
             } else {
                 raw.to_string()
             };
@@ -1882,6 +2222,17 @@ fn streamable_rows(ctx: &SiteCtx<'_>) -> Result<Vec<SiteMedia>, String> {
         }
     }
     rows.sort_by_key(|r| std::cmp::Reverse(r.height.unwrap_or(0)));
+    rows
+}
+
+fn streamable_rows(ctx: &SiteCtx<'_>) -> Result<Vec<SiteMedia>, String> {
+    let id = streamable_id(ctx.page).ok_or("no Streamable video id in the address")?;
+    let api = format!("https://ajax.streamable.com/videos/{id}");
+    let data = get_json(ctx, &api, "streamable.com")?;
+    if data["status"].as_u64() != Some(2) {
+        return Err("this Streamable video is unavailable or still processing".into());
+    }
+    let rows = streamable_rows_from_data(&data);
     if rows.is_empty() {
         return Err("no Streamable MP4 files in the metadata".into());
     }
@@ -1909,7 +2260,7 @@ fn twitch_vod_id(page: &str) -> Option<String> {
     None
 }
 
-fn twitch_playlist_url(vod: &str, token: &str, signature: &str) -> String {
+fn twitch_usher_url(path: &str, token: &str, signature: &str) -> String {
     let query = encoded_query(&[
         ("allow_source", "true".into()),
         ("allow_audio_only", "true".into()),
@@ -1922,7 +2273,11 @@ fn twitch_playlist_url(vod: &str, token: &str, signature: &str) -> String {
         ("sig", signature.into()),
         ("token", token.into()),
     ]);
-    format!("https://usher.ttvnw.net/vod/{vod}.m3u8?{query}")
+    format!("https://usher.ttvnw.net/{path}.m3u8?{query}")
+}
+
+fn twitch_playlist_url(vod: &str, token: &str, signature: &str) -> String {
+    twitch_usher_url(&format!("vod/{vod}"), token, signature)
 }
 
 /// Twitch VOD playback. The public web client id and playback token are
@@ -1954,7 +2309,156 @@ fn twitch_vod_rows(ctx: &SiteCtx<'_>) -> Result<Vec<SiteMedia>, String> {
         kind: "hls",
         height: None,
         lang: None,
+        audio: None,
     }])
+}
+
+fn twitch_clip_slug(page: &str) -> Option<String> {
+    let u = url::Url::parse(page).ok()?;
+    let host = u.host_str()?.to_ascii_lowercase();
+    if let Some((_, value)) = u.query_pairs().find(|(k, _)| k == "clip") {
+        if !value.is_empty() {
+            return Some(value.into_owned());
+        }
+    }
+    let seg: Vec<&str> = u.path_segments()?.filter(|s| !s.is_empty()).collect();
+    if host == "clips.twitch.tv" {
+        return seg.first().filter(|s| !s.is_empty()).map(|s| (*s).to_string());
+    }
+    for i in 0..seg.len().saturating_sub(1) {
+        if seg[i] == "clip" && !seg[i + 1].is_empty() {
+            return Some(seg[i + 1].to_string());
+        }
+    }
+    None
+}
+
+fn twitch_channel(page: &str) -> Option<String> {
+    let u = url::Url::parse(page).ok()?;
+    if u.host_str()?.eq_ignore_ascii_case("player.twitch.tv") {
+        if let Some((_, value)) = u.query_pairs().find(|(k, _)| k == "channel") {
+            let name = value.to_ascii_lowercase();
+            return (!name.is_empty()
+                && name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_'))
+            .then_some(name);
+        }
+    }
+    let seg: Vec<&str> = u.path_segments()?.filter(|s| !s.is_empty()).collect();
+    if seg.len() != 1 {
+        return None;
+    }
+    let name = seg[0].to_ascii_lowercase();
+    (!matches!(
+        name.as_str(),
+        "videos" | "video" | "clip" | "clips" | "directory" | "settings" | "dashboard" | "p"
+    ) && name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_'))
+    .then_some(name)
+}
+
+fn twitch_gql(ctx: &SiteCtx<'_>, body: String) -> Result<Value, String> {
+    let mut req = site_request(ctx, "POST", "https://gql.twitch.tv/gql", "twitch.tv")
+        .set("Content-Type", "application/json")
+        .set("Client-ID", "ue6666qo983tsx6so1t0vnawi233wa");
+    if let Some(auth) = cookie_value(ctx.cookies, "auth-token") {
+        req = req.set("Authorization", &format!("OAuth {auth}"));
+    }
+    json_answer(req.send_string(&body), "Twitch GraphQL")
+}
+
+fn twitch_access_token(
+    ctx: &SiteCtx<'_>,
+    kind: &str,
+    param: &str,
+    id: &str,
+) -> Result<(String, String), String> {
+    let method = format!("{kind}PlaybackAccessToken");
+    let query = format!(
+        "{{ {method}({param}: \"{id}\", params: {{ platform: \"web\", playerBackend: \"mediaplayer\", playerType: \"site\" }}) {{ value signature }} }}"
+    );
+    let data = twitch_gql(ctx, serde_json::json!({"query": query}).to_string())?;
+    let tok = data
+        .get("data")
+        .and_then(|d| d.get(&method))
+        .ok_or_else(|| "Twitch did not return a playback token".to_string())?;
+    let value = tok["value"].as_str().ok_or("Twitch playback token missing value")?.to_string();
+    let sig = tok["signature"].as_str().ok_or("Twitch playback token missing signature")?.to_string();
+    Ok((value, sig))
+}
+
+/// Twitch clips expose progressive MP4 qualities through the same GraphQL
+/// playback token as the web player.
+fn twitch_clip_rows(ctx: &SiteCtx<'_>, slug: &str) -> Result<Vec<SiteMedia>, String> {
+    let body = serde_json::json!([{
+        "operationName": "ShareClipRenderStatus",
+        "variables": {"slug": slug},
+        "extensions": {"persistedQuery": {
+            "version": 1,
+            "sha256Hash": "2db6a3b20eabf510bd3cf465ae2408834b59eb6b8af89ca73ab1486cacecfb63"
+        }}
+    }]).to_string();
+    let data = twitch_gql(ctx, body)?;
+    let clip = data
+        .pointer("/0/data/clip")
+        .filter(|c| c.is_object())
+        .ok_or("this Twitch clip is unavailable")?;
+    let token = &clip["playbackAccessToken"];
+    let (value, sig) = (token["value"].as_str(), token["signature"].as_str());
+    let Some((value, sig)) = value.zip(sig) else {
+        return Err("Twitch did not return the clip playback token".into());
+    };
+    let mut rows: Vec<SiteMedia> = vec![];
+    for asset in clip["assets"].as_array().into_iter().flatten() {
+        for q in asset["videoQualities"].as_array().into_iter().flatten() {
+            let Some(source) = q["sourceURL"].as_str().filter(|u| u.starts_with("https://")) else {
+                continue;
+            };
+            let url = append_query(source, &[("sig", sig.into()), ("token", value.into())]);
+            let h = q["quality"].as_str().and_then(|s| s.parse().ok());
+            let label = h
+                .map(|h| format!("MP4 {}", crate::dash::quality_name(h)))
+                .unwrap_or_else(|| "MP4".into());
+            push_media_row(&mut rows, mp4_row(url, label, h));
+        }
+    }
+    rows.sort_by_key(|r| std::cmp::Reverse(r.height.unwrap_or(0)));
+    if rows.is_empty() {
+        return Err("no downloadable MP4 qualities found in this Twitch clip".into());
+    }
+    Ok(rows)
+}
+
+/// A live Twitch channel. The signed master playlist is fetched once here
+/// so offline channels do not produce a phantom row; the actual download
+/// still uses WDM's normal HLS engine.
+fn twitch_live_rows(ctx: &SiteCtx<'_>, channel: &str) -> Result<Vec<SiteMedia>, String> {
+    let (value, sig) = twitch_access_token(ctx, "stream", "channelName", channel)?;
+    let url = twitch_usher_url(&format!("api/channel/hls/{channel}"), &value, &sig);
+    let manifest = fetch_text_limit(ctx, &url, "twitch.tv", 1024 * 1024)
+        .map_err(|_| format!("{channel} is not live now"))?;
+    if !manifest.trim_start().starts_with("#EXTM3U") {
+        return Err("Twitch did not return a live playlist".into());
+    }
+    Ok(vec![SiteMedia {
+        url,
+        label: "Live HLS stream".into(),
+        kind: "hls",
+        height: None,
+        lang: None,
+        audio: None,
+    }])
+}
+
+fn twitch_rows(ctx: &SiteCtx<'_>) -> Result<Vec<SiteMedia>, String> {
+    if twitch_vod_id(ctx.page).is_some() {
+        return twitch_vod_rows(ctx);
+    }
+    if let Some(slug) = twitch_clip_slug(ctx.page) {
+        return twitch_clip_rows(ctx, &slug);
+    }
+    if let Some(channel) = twitch_channel(ctx.page) {
+        return twitch_live_rows(ctx, &channel);
+    }
+    Err("no Twitch video, clip or live channel in the address".into())
 }
 
 // -------------------------------------------------------------- TikTok
@@ -2132,6 +2636,896 @@ fn tiktok_rows(ctx: &SiteCtx<'_>) -> Result<Vec<SiteMedia>, String> {
     Ok(rows)
 }
 
+
+// -------------------------------------------------------------- Tumblr
+
+fn tumblr_post(page: &str) -> Option<(String, String)> {
+    let u = url::Url::parse(page).ok()?;
+    let host = u.host_str()?.trim_end_matches('.').to_ascii_lowercase();
+    if !host_within(&host, "tumblr.com") {
+        return None;
+    }
+    let seg: Vec<&str> = u.path_segments()?.filter(|s| !s.is_empty()).collect();
+    let mut blog = String::new();
+    let mut id = "";
+    if host == "tumblr.com" || host == "www.tumblr.com" {
+        if seg.len() >= 2 && seg[1].bytes().all(|b| b.is_ascii_digit()) {
+            blog = seg[0].to_string();
+            id = seg[1];
+        } else if seg.len() >= 2 && seg[0] == "post" {
+            id = seg[1];
+        }
+    } else if let Some(name) = host.strip_suffix(".tumblr.com") {
+        if name.is_empty() || name.contains('.') {
+            return None;
+        }
+        blog = name.to_string();
+        if seg.len() >= 2
+            && matches!(seg[0], "post" | "video")
+            && seg[1].bytes().all(|b| b.is_ascii_digit())
+        {
+            id = seg[1];
+        } else if seg.len() >= 2 && seg[1].bytes().all(|b| b.is_ascii_digit()) {
+            id = seg[1];
+        }
+    }
+    (!id.is_empty() && id.bytes().all(|b| b.is_ascii_digit())).then_some((blog, id.to_string()))
+}
+
+fn html_meta_content(html: &str, wanted: &str) -> Option<String> {
+    let lower = html.to_ascii_lowercase();
+    let mut pos = 0;
+    while let Some(i) = lower[pos..].find("<meta") {
+        let start = pos + i;
+        let end = lower[start..]
+            .find('>')
+            .map(|n| start + n + 1)
+            .unwrap_or(html.len());
+        let tag = &html[start..end];
+        let key = html_tag_attr(tag, "property").or_else(|| html_tag_attr(tag, "name"));
+        if key.is_some_and(|k| k.eq_ignore_ascii_case(wanted)) {
+            if let Some(content) = html_tag_attr(tag, "content") {
+                return Some(content);
+            }
+        }
+        pos = end;
+    }
+    None
+}
+
+/// Every absolute HTTPS address visible in HTML or embedded JSON. This is
+/// deliberately small and conservative: it is used only as a fallback after
+/// the page's own metadata has been tried.
+fn scan_https_urls(html: &str) -> Vec<String> {
+    let norm = html_unescape(html).replace("\\/", "/");
+    let bytes = norm.as_bytes();
+    let mut out = vec![];
+    let mut pos = 0;
+    while let Some(i) = norm[pos..].find("https://") {
+        let start = pos + i;
+        let mut end = start;
+        while end < bytes.len()
+            && !bytes[end].is_ascii_whitespace()
+            && !matches!(bytes[end], b'"' | b'\'' | b'<' | b'>' | b'\\')
+        {
+            end += 1;
+        }
+        let url = norm[start..end].trim_end_matches(|c| matches!(c, ',' | ';' | ')' | ']'));
+        if url.len() > 8 && !out.iter().any(|u| u == url) {
+            out.push(url.to_string());
+        }
+        pos = end.max(start + 8);
+    }
+    out
+}
+
+fn tumblr_media_url(raw: &str) -> Option<String> {
+    let u = url::Url::parse(raw).ok()?;
+    if u.scheme() != "https" {
+        return None;
+    }
+    let host = u.host_str()?.to_ascii_lowercase();
+    let path = u.path().to_ascii_lowercase();
+    let media_host = host_within(&host, "media.tumblr.com");
+    let looks_video = path.ends_with(".mp4")
+        || path.ends_with(".mov")
+        || u.query_pairs().any(|(k, v)| k == "format" && v == "mp4");
+    (media_host && looks_video).then(|| raw.to_string())
+}
+
+fn trailing_height(raw: &str) -> Option<u32> {
+    let u = url::Url::parse(raw).ok()?;
+    let file = u.path_segments()?.next_back()?;
+    let stem = file.rsplit_once('.').map(|(s, _)| s).unwrap_or(file);
+    stem.rsplit('_').next()?.parse().ok()
+}
+
+fn tumblr_push(rows: &mut Vec<SiteMedia>, raw: &str, hint: &str) {
+    let Some(url) = tumblr_media_url(raw) else { return };
+    if rows.iter().any(|r| r.url == url) {
+        return;
+    }
+    let h = trailing_height(&url);
+    // `quality_name(720+)` already carries the HD badge; don't print it twice
+    // when Tumblr's player also labels the source HD.
+    let hint = if hint.eq_ignore_ascii_case("hd") && h.is_some_and(|n| n >= 720) {
+        ""
+    } else {
+        hint
+    };
+    let label = match (h, hint) {
+        (Some(h), "") => format!("MP4 {}", crate::dash::quality_name(h)),
+        (Some(h), suffix) => format!("MP4 {} · {suffix}", crate::dash::quality_name(h)),
+        (None, "") => "MP4".into(),
+        (None, suffix) => format!("MP4 · {suffix}"),
+    };
+    rows.push(SiteMedia {
+        url,
+        label,
+        kind: "mp4",
+        height: h,
+        lang: None,
+        audio: None,
+    });
+}
+
+fn tumblr_iframe_url(html: &str, blog: &str, id: &str) -> Option<String> {
+    if blog.is_empty() {
+        return None;
+    }
+    let needle = format!("/video/{blog}/{id}/");
+    scan_https_urls(html).into_iter().find(|raw| {
+        url::Url::parse(raw).ok().is_some_and(|u| {
+            u.host_str().is_some_and(|h| host_within(h, "tumblr.com"))
+                && u.path().starts_with(&needle)
+        })
+    })
+}
+
+fn html_attr_near(html: &str, key: &str) -> Option<String> {
+    let lower = html.to_ascii_lowercase();
+    let at = lower.find(&format!("{}=", key.to_ascii_lowercase()))?;
+    let start = lower[..at].rfind('<').unwrap_or(0);
+    let end = lower[at..]
+        .find('>')
+        .map(|n| at + n + 1)
+        .unwrap_or(html.len());
+    html_tag_attr(&html[start..end], key)
+}
+
+fn tumblr_sd_source(iframe: &str) -> Option<String> {
+    let lower = iframe.to_ascii_lowercase();
+    let at = lower.find("<source")?;
+    let end = lower[at..]
+        .find('>')
+        .map(|n| at + n + 1)
+        .unwrap_or(iframe.len());
+    html_tag_attr(&iframe[at..end], "src")
+}
+
+fn tumblr_rows(ctx: &SiteCtx<'_>) -> Result<Vec<SiteMedia>, String> {
+    let (blog, id) = tumblr_post(ctx.page).ok_or("no Tumblr post id in the address")?;
+    let owned;
+    let html = match ctx.html {
+        Some(h) => h,
+        None => {
+            let canonical = if blog.is_empty() {
+                format!("https://www.tumblr.com/post/{id}")
+            } else {
+                format!("https://{blog}.tumblr.com/post/{id}")
+            };
+            // yt-dlp uses WhatsApp's agent here: Tumblr serves a much simpler
+            // page to it, avoiding several web-app/anti-bot variants.
+            let r = site_request(ctx, "GET", &canonical, "tumblr.com")
+                .set("User-Agent", "WhatsApp/2.0")
+                .call()
+                .map_err(|e| format!("Tumblr page unavailable: {e}"))?;
+            owned = read_response_text(r, 4 * 1024 * 1024)?;
+            &owned
+        }
+    };
+
+    let mut rows = vec![];
+    if let Some(frame) = tumblr_iframe_url(html, &blog, &id) {
+        if let Ok(r) = site_request(ctx, "GET", &frame, "tumblr.com").call() {
+            if let Ok(frame_html) = read_response_text(r, 2 * 1024 * 1024) {
+                let options = html_attr_near(&frame_html, "data-crt-options")
+                    .and_then(|raw| serde_json::from_str::<Value>(&raw).ok());
+                if let Some(hd) = options
+                    .as_ref()
+                    .and_then(|v| v["hdUrl"].as_str())
+                    .map(str::to_string)
+                {
+                    if let Some(sd) = tumblr_sd_source(&frame_html) {
+                        tumblr_push(&mut rows, &sd, "SD");
+                    }
+                    tumblr_push(&mut rows, &hd, "HD");
+                }
+            }
+        }
+    }
+
+    if rows.is_empty() {
+        for key in ["og:video:secure_url", "og:video:url", "og:video"] {
+            if let Some(u) = html_meta_content(html, key) {
+                tumblr_push(&mut rows, &u, "");
+            }
+        }
+    }
+    if rows.is_empty() {
+        // Last resort for the newer React pages: pick Tumblr-hosted MP4s in
+        // page order. This is deliberately after the post-specific metadata
+        // so related-post videos do not crowd out the opened post.
+        for u in scan_https_urls(html) {
+            tumblr_push(&mut rows, &u, "");
+            if rows.len() >= 4 {
+                break;
+            }
+        }
+    }
+    rows.sort_by_key(|r| std::cmp::Reverse(r.height.unwrap_or(0)));
+    if rows.is_empty() {
+        return Err("no Tumblr-hosted video found in this post".into());
+    }
+    Ok(rows)
+}
+
+// -------------------------------------------------------------- Bilibili
+
+fn bilibili_page_id(page: &str) -> Option<(Option<String>, Option<String>, usize)> {
+    let u = url::Url::parse(page).ok()?;
+    let host = u.host_str()?.trim_end_matches('.').to_ascii_lowercase();
+    if !host_within(&host, "bilibili.com") {
+        return None;
+    }
+    let mut bvid = None;
+    let mut aid = None;
+    for seg in u.path_segments()?.filter(|s| !s.is_empty()) {
+        let prefix = seg.get(..2);
+        if seg.len() >= 12 && prefix.is_some_and(|p| p.eq_ignore_ascii_case("bv")) {
+            let id: String = seg.chars().take_while(|c| c.is_ascii_alphanumeric()).collect();
+            if id.len() >= 12 {
+                bvid = Some(id);
+            }
+        } else if seg.len() >= 3 && prefix.is_some_and(|p| p.eq_ignore_ascii_case("av")) {
+            let id: String = seg[2..]
+                .chars()
+                .take_while(|c| c.is_ascii_digit())
+                .collect();
+            if !id.is_empty() {
+                aid = Some(id);
+            }
+        }
+    }
+    for (k, v) in u.query_pairs() {
+        if k == "bvid" && v.len() >= 12 {
+            bvid = Some(v.into_owned());
+        } else if k == "aid" && v.bytes().all(|b| b.is_ascii_digit()) {
+            aid = Some(v.into_owned());
+        }
+    }
+    let part = u
+        .query_pairs()
+        .find(|(k, _)| k == "p")
+        .and_then(|(_, v)| v.parse::<usize>().ok())
+        .unwrap_or(1)
+        .max(1);
+    (bvid.is_some() || aid.is_some()).then_some((bvid, aid, part))
+}
+
+/// Parse the first JSON value after `marker =` in an inline script. Serde's
+/// streaming decoder stops at the object's closing brace, so the trailing
+/// JavaScript does not need to be removed first.
+fn assigned_json(html: &str, marker: &str) -> Option<Value> {
+    let lower = html.to_ascii_lowercase();
+    let pos = lower.find(&marker.to_ascii_lowercase())?;
+    let bytes = html.as_bytes();
+    let mut at = pos + marker.len();
+    while at < bytes.len() && bytes[at].is_ascii_whitespace() {
+        at += 1;
+    }
+    if bytes.get(at) != Some(&b'=') {
+        return None;
+    }
+    at += 1;
+    while at < bytes.len() && bytes[at].is_ascii_whitespace() {
+        at += 1;
+    }
+    serde_json::Deserializer::from_str(&html[at..])
+        .into_iter::<Value>()
+        .next()?
+        .ok()
+}
+
+fn bilibili_media_url(v: &Value) -> Option<&str> {
+    v["baseUrl"]
+        .as_str()
+        .or_else(|| v["base_url"].as_str())
+        .or_else(|| v["url"].as_str())
+        .filter(|u| u.starts_with("https://") || u.starts_with("http://"))
+}
+
+fn bilibili_quality_names(play: &Value) -> std::collections::BTreeMap<i64, String> {
+    let mut out = std::collections::BTreeMap::new();
+    for q in play["support_formats"].as_array().into_iter().flatten() {
+        if let Some(id) = q["quality"].as_i64() {
+            let name = q["new_description"]
+                .as_str()
+                .or_else(|| q["display_desc"].as_str())
+                .unwrap_or("");
+            if !name.is_empty() {
+                out.insert(id, name.to_string());
+            }
+        }
+    }
+    out
+}
+
+fn bilibili_audio_entries(play: &Value) -> Vec<&Value> {
+    let mut out = vec![];
+    for a in play["dash"]["audio"].as_array().into_iter().flatten() {
+        out.push(a);
+    }
+    for a in play["dash"]["dolby"]["audio"].as_array().into_iter().flatten() {
+        out.push(a);
+    }
+    if play["dash"]["flac"]["audio"].is_object() {
+        out.push(&play["dash"]["flac"]["audio"]);
+    }
+    out
+}
+
+fn bilibili_codec_tag(codecs: &str) -> &'static str {
+    let c = codecs.to_ascii_lowercase();
+    if c.contains("av01") || c.contains("av1") {
+        " AV1"
+    } else if c.contains("hev") || c.contains("hvc") || c.contains("h265") {
+        " HEVC"
+    } else if c.contains("vp9") || c.contains("vp09") {
+        " VP9"
+    } else {
+        ""
+    }
+}
+
+fn bilibili_quality_height(play: &Value) -> Option<u32> {
+    let quality = play["quality"].as_i64()?;
+    let mut texts = vec![];
+    if let Some(fmt) = play["support_formats"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|fmt| fmt["quality"].as_i64() == Some(quality))
+    {
+        texts.extend([
+            fmt["new_description"].as_str(),
+            fmt["display_desc"].as_str(),
+        ]);
+    }
+    if let (Some(qualities), Some(descriptions)) =
+        (play["accept_quality"].as_array(), play["accept_description"].as_array())
+    {
+        if let Some(index) = qualities.iter().position(|q| q.as_i64() == Some(quality)) {
+            texts.push(descriptions.get(index).and_then(Value::as_str));
+        }
+    }
+    for text in texts.into_iter().flatten() {
+        let mut best = None;
+        let mut digits = String::new();
+        for ch in text.chars().chain(std::iter::once(' ')) {
+            if ch.is_ascii_digit() {
+                digits.push(ch);
+            } else {
+                if !digits.is_empty() {
+                    if let Ok(n) = digits.parse::<u32>() {
+                        if (144..=4320).contains(&n) {
+                            best = Some(n);
+                        }
+                    }
+                    digits.clear();
+                }
+                if ch == 'P' || ch == 'p' {
+                    if let Some(n) = best {
+                        return Some(n);
+                    }
+                }
+            }
+        }
+        if let Some(n) = best {
+            return Some(n);
+        }
+    }
+    match quality {
+        127 | 120 => Some(2160),
+        116 | 112 | 80 => Some(1080),
+        74 | 64 => Some(720),
+        32 => Some(480),
+        16 | 15 => Some(360),
+        _ => None,
+    }
+}
+
+fn bilibili_rows_from_play(play: &Value) -> Vec<SiteMedia> {
+    let names = bilibili_quality_names(play);
+    let audios = bilibili_audio_entries(play);
+    let mut audio_rows: Vec<(u64, String, String)> = vec![];
+    for a in &audios {
+        let Some(url) = bilibili_media_url(a) else { continue };
+        let bw = a["bandwidth"].as_u64().unwrap_or(0);
+        let codec = a["codecs"].as_str().unwrap_or("").to_string();
+        if !audio_rows.iter().any(|(_, u, _)| u == url) {
+            audio_rows.push((bw, url.to_string(), codec));
+        }
+    }
+    audio_rows.sort_by_key(|x| std::cmp::Reverse(x.0));
+    // Dolby/FLAC rows are valid standalone premium audio, but WDM's MP4
+    // pair muxer is AAC-oriented. Pair video with the best MPEG-4 AAC lane;
+    // exposing the premium lane separately is better than producing a mux
+    // the container writer cannot represent.
+    let best_audio = audio_rows
+        .iter()
+        .find(|(_, _, codec)| {
+            let c = codec.to_ascii_lowercase();
+            c.is_empty() || c.contains("mp4a")
+        })
+        .map(|(_, u, _)| u.clone());
+
+    let mut rows = vec![];
+    for v in play["dash"]["video"].as_array().into_iter().flatten() {
+        let Some(url) = bilibili_media_url(v).map(str::to_string) else { continue };
+        if rows.iter().any(|r: &SiteMedia| r.url == url) {
+            continue;
+        }
+        let h = v["height"].as_u64().map(|n| n as u32);
+        let bw = v["bandwidth"].as_u64().unwrap_or(0);
+        let codec = v["codecs"].as_str().unwrap_or("");
+        let qname = h.map(crate::dash::quality_name).or_else(|| {
+            v["id"]
+                .as_i64()
+                .and_then(|id| names.get(&id))
+                .cloned()
+        });
+        let mut label = match qname {
+            Some(q) => format!("MP4 {q}{}", bilibili_codec_tag(codec)),
+            None => format!("MP4{}", bilibili_codec_tag(codec)),
+        };
+        if best_audio.is_some() {
+            label.push_str(" · video only");
+        }
+        if bw > 0 {
+            label.push_str(&format!(" · {}k", (bw + 500) / 1000));
+        }
+        rows.push(SiteMedia {
+            url,
+            label,
+            kind: "mp4",
+            height: h,
+            lang: None,
+            audio: if best_audio.is_some() { best_audio.clone() } else { None },
+        });
+    }
+    rows.sort_by_key(|r| std::cmp::Reverse(r.height.unwrap_or(0)));
+
+    for (bw, url, codec) in audio_rows {
+        let kbps = if bw > 0 { format!(" {}k", (bw + 500) / 1000) } else { String::new() };
+        let lower = codec.to_ascii_lowercase();
+        let family = if lower.contains("flac") {
+            "FLAC audio"
+        } else if lower.contains("ec-3") || lower.contains("eac3") || lower.contains("ac-3") {
+            "Dolby audio"
+        } else {
+            "M4A audio"
+        };
+        rows.push(SiteMedia {
+            url,
+            label: format!("{family}{kbps}{}", bilibili_codec_tag(&codec)),
+            kind: "m4a",
+            height: None,
+            lang: None,
+            audio: None,
+        });
+    }
+
+    // Legacy playurl answers carry progressive MP4/FLV in `durl`. Multiple
+    // fragments cannot be represented as one plain file without corrupting
+    // timestamps, so expose only the single-file form.
+    if rows.is_empty() {
+        if let Some(parts) = play["durl"].as_array() {
+            if parts.len() == 1 {
+                if let Some(url) = bilibili_media_url(&parts[0]).map(str::to_string) {
+                    let lower = url.split('?').next().unwrap_or("").to_ascii_lowercase();
+                    let flv = lower.ends_with(".flv") || play["format"].as_str().is_some_and(|f| f.contains("flv"));
+                    let height = bilibili_quality_height(play);
+                    rows.push(SiteMedia {
+                        url,
+                        label: format!(
+                            "{}{} · progressive",
+                            if flv { "FLV" } else { "MP4" },
+                            height.map(|h| format!(" {}", crate::dash::quality_name(h))).unwrap_or_default()
+                        ),
+                        kind: if flv { "flv" } else { "mp4" },
+                        height,
+                        lang: None,
+                        audio: None,
+                    });
+                }
+            }
+        }
+    }
+    rows
+}
+
+fn bilibili_wbi_file_key(url: &str) -> Option<String> {
+    let u = url::Url::parse(url).ok()?;
+    let file = u.path_segments()?.next_back()?;
+    let stem = file.split('.').next()?;
+    (!stem.is_empty()).then(|| stem.to_string())
+}
+
+fn bilibili_wbi_key(ctx: &SiteCtx<'_>) -> Result<String, String> {
+    let nav = json_answer(
+        site_request(ctx, "GET", "https://api.bilibili.com/x/web-interface/nav", "bilibili.com")
+            .call(),
+        "Bilibili session",
+    )?;
+    let img = nav.pointer("/data/wbi_img/img_url")
+        .and_then(Value::as_str)
+        .and_then(bilibili_wbi_file_key)
+        .ok_or("Bilibili did not return its WBI image key")?;
+    let sub = nav.pointer("/data/wbi_img/sub_url")
+        .and_then(Value::as_str)
+        .and_then(bilibili_wbi_file_key)
+        .ok_or("Bilibili did not return its WBI sub key")?;
+    let lookup = format!("{img}{sub}");
+    const MIXIN: [usize; 64] = [
+        46, 47, 18, 2, 53, 8, 23, 32, 15, 50, 10, 31, 58, 3, 45, 35, 27, 43, 5, 49,
+        33, 9, 42, 19, 29, 28, 14, 39, 12, 38, 41, 13, 37, 48, 7, 16, 24, 55, 40,
+        61, 26, 17, 0, 1, 60, 51, 30, 4, 22, 25, 54, 21, 56, 59, 6, 63, 57, 62, 11,
+        36, 20, 34, 44, 52,
+    ];
+    let bytes = lookup.as_bytes();
+    let key: String = MIXIN
+        .iter()
+        .filter_map(|i| bytes.get(*i).copied())
+        .map(char::from)
+        .take(32)
+        .collect();
+    (key.len() == 32).then_some(key).ok_or_else(|| "Bilibili returned a short WBI key".into())
+}
+
+fn bilibili_noise_step(seed: &mut u64) -> u64 {
+    *seed ^= *seed << 13;
+    *seed ^= *seed >> 7;
+    *seed ^= *seed << 17;
+    *seed
+}
+
+fn bilibili_noise_below(seed: &mut u64, n: u64) -> u64 {
+    bilibili_noise_step(seed) % n
+}
+
+fn bilibili_noise_string(seed: &mut u64, min: usize, max: usize) -> String {
+    // Bilibili only expects browser-fingerprint-shaped noise here; printable
+    // non-whitespace ASCII avoids needing entropy or a randomness dependency.
+    const CHARS: &[u8] = b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-+=.,;:?@#$%&/[]{}<>";
+    let len = min + bilibili_noise_below(seed, (max - min + 1) as u64) as usize;
+    (0..len)
+        .map(|_| CHARS[bilibili_noise_below(seed, CHARS.len() as u64) as usize] as char)
+        .collect()
+}
+
+fn bilibili_base64(data: &str) -> String {
+    const ABC: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::new();
+    for chunk in data.as_bytes().chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = chunk.get(1).copied().unwrap_or(0) as u32;
+        let b2 = chunk.get(2).copied().unwrap_or(0) as u32;
+        let n = (b0 << 16) | (b1 << 8) | b2;
+        out.push(ABC[(n >> 18) as usize & 63] as char);
+        out.push(ABC[(n >> 12) as usize & 63] as char);
+        out.push(if chunk.len() > 1 { ABC[(n >> 6) as usize & 63] as char } else { '=' });
+        out.push(if chunk.len() > 2 { ABC[n as usize & 63] as char } else { '=' });
+    }
+    out
+}
+
+/// The web player sends these device-fingerprint shaped fields with every
+/// playurl request. yt-dlp reproduces them; without them Bilibili often
+/// answers with the limited progressive ladder or a 412 risk-control page.
+fn bilibili_dm_params() -> std::collections::BTreeMap<String, String> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos() as u64)
+        .unwrap_or(0x9e3779b97f4a7c15);
+    let mut seed = now ^ SEQ.fetch_add(0x9e3779b97f4a7c15, Ordering::Relaxed);
+    if seed == 0 {
+        seed = 0x2f6e2b1fd213ad89;
+    }
+    const DIMS: &[(u32, u32, u64)] = &[
+        (1920, 1080, 18), (1366, 768, 18), (1536, 864, 17), (1280, 720, 8),
+        (2560, 1440, 7), (1440, 900, 5), (1600, 900, 5),
+    ];
+    let total: u64 = DIMS.iter().map(|(_, _, w)| w).sum();
+    let mut pick = bilibili_noise_below(&mut seed, total);
+    let mut dim = DIMS[0];
+    for d in DIMS {
+        if pick < d.2 {
+            dim = *d;
+            break;
+        }
+        pick -= d.2;
+    }
+    let rnd_wh = bilibili_noise_below(&mut seed, 114) as u32;
+    let wh = [
+        (2 * dim.0 + 2 * dim.1 + 3 * rnd_wh) as i64,
+        4 * dim.0 as i64 - dim.1 as i64 + rnd_wh as i64,
+        rnd_wh as i64,
+    ];
+    let top = bilibili_noise_below(&mut seed, 101) as i64;
+    let rnd_of = bilibili_noise_below(&mut seed, 514) as i64;
+    let of = [3 * top + rnd_of, 4 * top + 2 * rnd_of, rnd_of];
+    let img = bilibili_noise_string(&mut seed, 16, 64);
+    let cover = bilibili_noise_string(&mut seed, 32, 128);
+    let mut img_b64 = bilibili_base64(&img);
+    let mut cover_b64 = bilibili_base64(&cover);
+    // The web fingerprint script strips the final two characters, not merely
+    // canonical padding. yt-dlp preserves that quirk exactly.
+    for _ in 0..2 {
+        img_b64.pop();
+        cover_b64.pop();
+    }
+    let inter = format!(
+        "{{\"ds\":[],\"wh\":[{},{},{}],\"of\":[{},{},{}]}}",
+        wh[0], wh[1], wh[2], of[0], of[1], of[2]
+    );
+    std::collections::BTreeMap::from([
+        ("dm_img_list".into(), "[]".into()),
+        ("dm_img_str".into(), img_b64),
+        ("dm_cover_img_str".into(), cover_b64),
+        ("dm_img_inter".into(), inter),
+    ])
+}
+
+fn bilibili_sign_wbi(
+    mut params: std::collections::BTreeMap<String, String>,
+    key: &str,
+) -> String {
+    let wts = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    params.insert("wts".into(), wts.to_string());
+    let mut ser = url::form_urlencoded::Serializer::new(String::new());
+    for (k, v) in params {
+        let clean: String = v.chars().filter(|c| !matches!(c, '!' | '\'' | '(' | ')' | '*')).collect();
+        ser.append_pair(&k, &clean);
+    }
+    let query = ser.finish();
+    let rid = format!("{:x}", md5::compute(format!("{query}{key}")));
+    format!("{query}&w_rid={rid}")
+}
+
+fn bilibili_playinfo_answer(result: Result<ureq::Response, ureq::Error>) -> Result<Value, String> {
+    let answer = json_answer(result, "Bilibili playurl")?;
+    if answer["code"].as_i64() != Some(0) {
+        let msg = answer["message"].as_str().unwrap_or("video unavailable");
+        return Err(format!("Bilibili playurl says: {msg}"));
+    }
+    answer["data"]
+        .as_object()
+        .map(|_| answer["data"].clone())
+        .ok_or_else(|| "Bilibili playurl returned no data".into())
+}
+
+fn bilibili_download_playinfo(
+    ctx: &SiteCtx<'_>,
+    bvid: Option<&str>,
+    aid: Option<&str>,
+    cid: u64,
+) -> Result<Value, String> {
+    let mut params = std::collections::BTreeMap::new();
+    if let Some(id) = bvid {
+        params.insert("bvid".into(), id.to_string());
+    } else if let Some(id) = aid {
+        params.insert("aid".into(), id.to_string());
+    }
+    params.insert("cid".into(), cid.to_string());
+    params.insert("fnval".into(), "4048".into());
+    params.extend(bilibili_dm_params());
+    if !ctx.cookies.is_some_and(|c| c.contains("SESSDATA=")) {
+        params.insert("try_look".into(), "1".into());
+    }
+
+    // The unsigned web endpoint still answers the same playurl object on
+    // ordinary videos, while the WBI endpoint is the one yt-dlp prefers.
+    // Try the signed form first, then the legacy form when Bilibili's risk
+    // control rejects the native client outright (often HTTP 412).
+    let wbi = (|| {
+        let key = bilibili_wbi_key(ctx)?;
+        let query = bilibili_sign_wbi(params.clone(), &key);
+        let url = format!("https://api.bilibili.com/x/player/wbi/playurl?{query}");
+        Ok::<Value, String>(bilibili_playinfo_answer(
+            site_request(ctx, "GET", &url, "bilibili.com")
+                .set("Origin", "https://www.bilibili.com")
+                .call(),
+        )?)
+    })();
+    if let Ok(play) = wbi {
+        return Ok(play);
+    }
+
+    let mut ser = url::form_urlencoded::Serializer::new(String::new());
+    for (k, v) in params {
+        ser.append_pair(&k, &v);
+    }
+    let url = format!("https://api.bilibili.com/x/player/playurl?{}", ser.finish());
+    match bilibili_playinfo_answer(
+        site_request(ctx, "GET", &url, "bilibili.com")
+            .set("Origin", "https://www.bilibili.com")
+            .call(),
+    ) {
+        Ok(play) => Ok(play),
+        Err(e) => Err(match wbi {
+            Err(wbi_e) if e.contains("HTTP 412") => wbi_e,
+            _ => e,
+        }),
+    }
+}
+
+fn bilibili_cid_from_media_url(raw: &str) -> Option<u64> {
+    let u = url::Url::parse(raw).ok()?;
+    let parts: Vec<&str> = u.path_segments()?.collect();
+    if parts.len() >= 5 && parts[0] == "upgcxcode" {
+        let cid = parts[3];
+        if cid.len() >= 4
+            && cid.bytes().all(|b| b.is_ascii_digit())
+            && parts[4].starts_with(&format!("{cid}-"))
+        {
+            return cid.parse().ok();
+        }
+    }
+    None
+}
+
+fn bilibili_cid_in_value(v: &Value) -> Option<u64> {
+    if let Some(s) = v.as_str() {
+        if let Some(cid) = bilibili_cid_from_media_url(s) {
+            return Some(cid);
+        }
+    }
+    if let Some(items) = v.as_array() {
+        return items.iter().find_map(bilibili_cid_in_value);
+    }
+    if let Some(map) = v.as_object() {
+        return map.values().find_map(bilibili_cid_in_value);
+    }
+    None
+}
+
+fn bilibili_rows(ctx: &SiteCtx<'_>) -> Result<Vec<SiteMedia>, String> {
+    // b23.tv is only a shortlink. Follow it once, then treat the final
+    // bilibili.com address as the page; no bilibili cookies are sent to the
+    // shortener itself.
+    let resolved_page;
+    let mut page = ctx.page;
+    if url::Url::parse(page)
+        .ok()
+        .and_then(|u| u.host_str().map(str::to_owned))
+        .is_some_and(|host| host_within(&host, "b23.tv"))
+    {
+        let resp = site_request(ctx, "GET", page, "b23.tv")
+            .call()
+            .map_err(|e| format!("Bilibili shortlink unavailable: {e}"))?;
+        resolved_page = resp.get_url().to_string();
+        page = &resolved_page;
+    }
+    let (url_bvid, url_aid, part) =
+        bilibili_page_id(page).ok_or("no Bilibili video id in the address")?;
+    let owned;
+    let html = match ctx.html {
+        Some(h) => h,
+        None => {
+            owned = fetch_text(ctx, page, "bilibili.com")
+                .map_err(|e| format!("Bilibili page unavailable: {e}"))?;
+            &owned
+        }
+    };
+
+    let embedded_play = assigned_json(html, "window.__playinfo__")
+        .and_then(|v| v["data"].as_object().map(|_| v["data"].clone()));
+    let embedded_rows = embedded_play
+        .as_ref()
+        .map(|play| bilibili_rows_from_play(play))
+        .unwrap_or_default();
+    let state = assigned_json(html, "window.__INITIAL_STATE__");
+
+    let probed_play = ctx
+        .probe
+        .filter(|p| p["kind"].as_str() == Some("bilibili_playinfo"))
+        .and_then(|p| p.get("data"))
+        .filter(|d| d.is_object())
+        .cloned();
+
+    // Bilibili may remove the serialized state script after booting the
+    // player. The media URLs still carry the cid in /upgcxcode/xx/yy/<cid>/,
+    // which lets the signed API path work even in that reduced document.
+    let video = state.as_ref().and_then(|state| {
+        if state["videoData"].is_object() {
+            Some(&state["videoData"])
+        } else if state["videoInfo"].is_object() {
+            Some(&state["videoInfo"])
+        } else {
+            None
+        }
+    });
+    if let Some(state) = state.as_ref() {
+        if state.pointer("/error/trueCode").and_then(Value::as_i64) == Some(-403) {
+            return Err("this Bilibili video requires a permitted signed-in account".into());
+        }
+        if state.pointer("/error/trueCode").and_then(Value::as_i64) == Some(-404) {
+            return Err("this Bilibili video is deleted or geo-restricted".into());
+        }
+    }
+    if video.is_none() && embedded_rows.is_empty() && probed_play.is_none() {
+        return Err("no Bilibili video data found on the page".into());
+    }
+
+    let bvid = video
+        .and_then(|v| v["bvid"].as_str())
+        .map(str::to_string)
+        .or(url_bvid);
+    let aid = video
+        .and_then(|v| v["aid"].as_u64())
+        .map(|n| n.to_string())
+        .or(url_aid);
+    let mut cid = video
+        .and_then(|v| {
+            v.pointer("/pages")
+                .and_then(Value::as_array)
+                .and_then(|pages| pages.get(part.saturating_sub(1)))
+                .and_then(|p| p["cid"].as_u64())
+                .or_else(|| v["cid"].as_u64())
+        });
+    if cid.is_none() {
+        cid = embedded_play.as_ref().and_then(bilibili_cid_in_value);
+    }
+
+    // A page-realm probe is authoritative when present: the browser passed
+    // Bilibili's client/TLS/risk checks and received the same playurl object
+    // the native API ladder wanted. Native API remains the normal path;
+    // embedded playinfo is the final fallback.
+    let mut api_error = None;
+    let mut play = probed_play;
+    if play.is_none() {
+        if let Some(cid) = cid {
+            match bilibili_download_playinfo(ctx, bvid.as_deref(), aid.as_deref(), cid) {
+                Ok(answer) => play = Some(answer),
+                Err(e) => api_error = Some(e),
+            }
+        }
+    }
+    if play.is_none() {
+        play = embedded_play;
+    }
+    let rows = play
+        .as_ref()
+        .map(|p| bilibili_rows_from_play(p))
+        .unwrap_or_default();
+    if !rows.is_empty() {
+        return Ok(rows);
+    }
+    if !embedded_rows.is_empty() {
+        return Ok(embedded_rows);
+    }
+    if let Some(e) = api_error {
+        return Err(e);
+    }
+    Err("no downloadable Bilibili video formats found".into())
+}
+
 // ------------------------------------------- pages with embedded JSON
 
 /// Every JSON string value of `"key":"…"` in `html` (escapes decoded).
@@ -2180,6 +3574,7 @@ fn mp4_row(url: String, label: String, height: Option<u32>) -> SiteMedia {
         kind: "mp4",
         height,
         lang: None,
+        audio: None,
     }
 }
 
@@ -2207,6 +3602,24 @@ pub fn facebook_rows(html: &str) -> Vec<SiteMedia> {
 
 /// Instagram: `video_versions` (width/height/url) of the post, or the
 /// older `video_url`.
+fn instagram_rows_for(ctx: &SiteCtx<'_>) -> Result<Vec<SiteMedia>, String> {
+    if let Some(data) = ctx
+        .probe
+        .filter(|p| p["kind"].as_str() == Some("instagram_media"))
+        .and_then(|p| p.get("data"))
+        .filter(|d| d.is_object())
+    {
+        if let Ok(serialized) = serde_json::to_string(data) {
+            let rows = instagram_rows(&serialized);
+            if !rows.is_empty() {
+                return Ok(rows);
+            }
+        }
+    }
+    let html = ctx.html.ok_or("the page wasn't sent")?;
+    Ok(instagram_rows(html))
+}
+
 pub fn instagram_rows(html: &str) -> Vec<SiteMedia> {
     let mut rows: Vec<SiteMedia> = vec![];
     let mut from = 0;
@@ -2294,6 +3707,7 @@ pub fn vk_rows(html: &str) -> Vec<SiteMedia> {
                     kind: "hls",
                     height: None,
                     lang: None,
+                    audio: None,
                 });
             }
         }
@@ -2368,6 +3782,7 @@ pub fn ok_rows(html: &str) -> Vec<SiteMedia> {
                         kind: "hls",
                         height: None,
                         lang: None,
+                        audio: None,
                     });
                 }
             }
@@ -2393,6 +3808,7 @@ pub fn site_media(msg: &Value) -> Value {
     let html = msg.get("html").and_then(|v| v.as_str());
     let cookies = msg.get("cookies").and_then(|v| v.as_str());
     let user_agent = msg.get("user_agent").and_then(|v| v.as_str());
+    let probe = msg.get("probe").filter(|v| v.is_object());
     let agent = ureq::AgentBuilder::new()
         .tls_config(crate::net::tls_config())
         .timeout(std::time::Duration::from_secs(20))
@@ -2404,6 +3820,7 @@ pub fn site_media(msg: &Value) -> Value {
         html,
         cookies,
         user_agent,
+        probe,
         agent: &agent,
     };
     match extract(&ctx) {
@@ -2415,6 +3832,7 @@ pub fn site_media(msg: &Value) -> Value {
                 "kind": r.kind,
                 "height": r.height,
                 "lang": r.lang,
+                "audio": r.audio,
             })).collect::<Vec<_>>(),
         }),
         Err(e) => json!({"ok": false, "err": e}),
@@ -2435,6 +3853,8 @@ mod tests {
         );
         assert_eq!(site_of("https://m.vk.com/video-1_2"), Some(Site::Vk));
         assert_eq!(site_of("https://example.com/"), None);
+        assert_eq!(site_of("https://b23.tv/abc123"), Some(Site::Bilibili));
+        assert_eq!(site_of("lbry://@lbry#3f/odysee#7"), Some(Site::Odysee));
         assert_eq!(
             vimeo_id("https://vimeo.com/76979871"),
             Some(("76979871".into(), None))
@@ -2506,6 +3926,18 @@ mod tests {
     }
 
     #[test]
+    fn dailymotion_probe_metadata_is_used_without_a_native_fetch() {
+        let answer = site_media(&json!({
+            "page": "https://www.dailymotion.com/video/x5kesuj",
+            "probe": {"kind": "dailymotion_metadata", "id": "x5kesuj", "data": {
+                "qualities": {"auto": [{"type": "application/x-mpegURL", "url": "https://dm/probe.m3u8"}]}
+            }}
+        }));
+        assert_eq!(answer["ok"], true);
+        assert_eq!(answer["rows"][0]["url"], "https://dm/probe.m3u8");
+    }
+
+    #[test]
     fn facebook_page_json() {
         let html = r#"<script>{"browser_native_hd_url":"https:\/\/video.fbcdn.net\/v\/hd.mp4?a=1&b=2","browser_native_sd_url":"https:\/\/video.fbcdn.net\/v\/sd.mp4","playable_url":"https:\/\/video.fbcdn.net\/v\/sd.mp4"}</script>"#;
         let rows = facebook_rows(html);
@@ -2532,6 +3964,18 @@ mod tests {
     }
 
     #[test]
+    fn instagram_probe_rows_do_not_need_page_html() {
+        let answer = site_media(&json!({
+            "page": "https://www.instagram.com/reel/C6kq4auLanf/",
+            "probe": {"kind": "instagram_media", "id": "C6kq4auLanf", "data": {
+                "video_versions": [{"url": "https://cdn.example/probe.mp4", "height": 720}]
+            }}
+        }));
+        assert_eq!(answer["ok"], true);
+        assert_eq!(answer["rows"][0]["url"], "https://cdn.example/probe.mp4");
+    }
+
+    #[test]
     fn twitter_ids_and_bootstrap() {
         assert_eq!(
             twitter_id("https://x.com/CaptainAmerica/status/719944021058060289/video/1"),
@@ -2542,6 +3986,14 @@ mod tests {
             Some("719944021058060289".into())
         );
         assert_eq!(twitter_id("https://x.com/home"), None);
+        assert_eq!(
+            twitter_video_index("https://x.com/CaptainAmerica/status/719944021058060289/video/2"),
+            Some(2)
+        );
+        assert_eq!(
+            twitter_video_index("https://x.com/CaptainAmerica/status/719944021058060289"),
+            None
+        );
         let html = r#"<script>({"bearer":"Bearer B","graphqlUrl":"https://api.x.com/graphql","opId":"Abcd123","opName":"TweetResultByRestId","restId":"719944021058060289","staticVars":{"withFocalTweet":true}})</script>"#;
         let boot = twitter_bootstrap(html, "719944021058060289").expect("bootstrap");
         assert_eq!(boot.op_id, "Abcd123");
@@ -2567,6 +4019,87 @@ mod tests {
             &json!({"legacy":{"extended_entities":{"media":[media]}}}),
         );
         assert_eq!(legacy.len(), rows.len());
+    }
+
+    #[test]
+    fn twitter_video_url_selects_only_that_media_item() {
+        let media = |id: &str, url: &str| json!({
+            "type": "video", "id_str": id,
+            "video_info": {"variants": [
+                {"bitrate": 1000000, "content_type": "video/mp4", "url": url}
+            ]}
+        });
+        let result = json!({"media_entities2": [
+            media("first", "https://video.twimg.com/vid/640x360/one.mp4"),
+            media("second", "https://video.twimg.com/vid/1280x720/two.mp4")
+        ]});
+        let all = twitter_rows_from_result(&result);
+        assert!(all.iter().any(|r| r.url.contains("one.mp4") && r.label.ends_with("video 1")));
+        assert!(all.iter().any(|r| r.url.contains("two.mp4") && r.label.ends_with("video 2")));
+        let second = twitter_rows_from_result_selected(&result, Some(2));
+        assert_eq!(second.len(), 1);
+        assert!(second[0].url.contains("two.mp4"));
+        assert!(!second[0].label.contains("video 2"));
+        assert!(twitter_rows_from_result_selected(&result, Some(3)).is_empty());
+
+        let mut selected_result = result.clone();
+        selected_result["card"] = json!({"legacy": {"binding_values": [
+            {"key": "player_hls_url", "value": {"string_value": "https://video.twimg.com/card.m3u8"}}
+        ]}});
+        let agent = ureq::AgentBuilder::new().build();
+        let ctx = SiteCtx {
+            page: "https://x.com/example/status/1/video/2",
+            html: None,
+            cookies: None,
+            user_agent: None,
+            probe: None,
+            agent: &agent,
+        };
+        let rows = twitter_rows_for_result(&ctx, &selected_result);
+        assert_eq!(rows.len(), 1);
+        assert!(rows[0].url.contains("two.mp4"));
+    }
+
+    #[test]
+    fn bilibili_probe_playinfo_supplies_the_quality_ladder() {
+        let answer = site_media(&json!({
+            "page": "https://www.bilibili.com/video/BV1Yw22znEgh/",
+            "html": r#"<script>window.__INITIAL_STATE__={"videoData":{"bvid":"BV1Yw22znEgh","cid":44922438277}};</script>"#,
+            "probe": {"kind": "bilibili_playinfo", "data": {"dash": {
+                "video": [{"id": 80, "baseUrl": "https://upos.example/video.m4s", "width": 1920, "height": 1080, "codecs": "avc1.640028", "mimeType": "video/mp4", "bandwidth": 1000}],
+                "audio": [{"id": 30216, "baseUrl": "https://upos.example/audio.m4s", "codecs": "mp4a.40.2", "mimeType": "audio/mp4", "bandwidth": 128000}]
+            }}}
+        }));
+        assert_eq!(answer["ok"], true);
+        assert_eq!(answer["rows"][0]["audio"], "https://upos.example/audio.m4s");
+    }
+
+    #[test]
+    fn odysee_uris_and_kinds() {
+        assert_eq!(
+            odysee_uri("https://odysee.com/@Mantega:1/First-day-LBRY:1").as_deref(),
+            Some("lbry://@Mantega#1/First-day-LBRY#1")
+        );
+        assert_eq!(
+            odysee_uri("https://odysee.com/$/embed/@Mantega:1/First-day-LBRY:1").as_deref(),
+            Some("lbry://@Mantega#1/First-day-LBRY#1")
+        );
+        assert_eq!(odysee_uri("lbry://@test#1/video#2").as_deref(), Some("lbry://@test#1/video#2"));
+        assert_eq!(odysee_kind("video/mp4", "video"), "mp4");
+        assert_eq!(odysee_kind("video/webm", "video"), "webm");
+        assert_eq!(odysee_kind("audio/mpeg", "audio"), "mp3");
+        assert_eq!(odysee_kind("audio/mp4", "audio"), "m4a");
+        let signed = odysee_get_params(
+            "https://odysee.com/@a:b/video:c?signature=sig%20one&signature_ts=123&x=drop",
+            "lbry://@a#b/video#c",
+        );
+        assert_eq!(signed["uri"], "lbry://@a#b/video#c");
+        assert_eq!(signed["signature"], "sig one");
+        assert_eq!(signed["signature_ts"], "123");
+        assert!(signed.get("x").is_none());
+        assert!(odysee_hls_answer("https://cdn.e/x/index.m3u8?sig=1", None));
+        assert!(odysee_hls_answer("https://cdn.e/x/play", Some("application/vnd.apple.mpegurl")));
+        assert!(!odysee_hls_answer("https://cdn.e/x/file.mp4?x=.m3u8", Some("video/mp4")));
     }
 
     #[test]
@@ -2635,15 +4168,30 @@ mod tests {
                 "480": {"url": "https://hugh.cdn.rumble.cloud/480.mp4", "meta": {"w": 854, "h": 480}}
             },
             "webm": {"480": {"url": "https://hugh.cdn.rumble.cloud/480.webm", "meta": {"h": 480}}},
-            "hls": [{"url": "https://hugh.cdn.rumble.cloud/master.m3u8", "meta": {}}],
+            "hls": {"360": {"url": "https://hugh.cdn.rumble.cloud/360.m3u8", "meta": {"h": 360}}},
+            "audio": {"192": {"url": "https://hugh.cdn.rumble.cloud/audio.aac", "meta": {"bitrate": 192}}},
             "tar": [{"url": "https://hugh.cdn.rumble.cloud/tar", "meta": {}}]
         }});
         let rows = rumble_rows_from_embed(&data);
-        assert_eq!(rows.len(), 4);
+        assert_eq!(rows.len(), 5);
         assert_eq!(rows[0].height, Some(480));
         assert!(rows.iter().any(|r| r.kind == "webm"));
-        assert!(rows.iter().any(|r| r.kind == "hls"));
+        let hls = rows.iter().find(|r| r.kind == "hls").unwrap();
+        assert_eq!(hls.height, Some(360));
+        assert_eq!(hls.label, "HLS 360p");
+        let audio = rows.iter().find(|r| r.kind == "aac").unwrap();
+        assert_eq!(audio.label, "AAC audio 192k");
         assert!(!rows.iter().any(|r| r.url.ends_with("tar")));
+
+        let answer = site_media(&json!({
+            "page": "https://rumble.com/v7hs16e-example.html",
+            "probe": {"kind": "rumble_embed", "id": "vx", "data": {"ua": {"audio": {"192": {
+                "url": "https://hugh.cdn.rumble.cloud/audio.aac", "meta": {"bitrate": 192}
+            }}}}}
+        }));
+        assert_eq!(answer["ok"], true);
+        assert_eq!(answer["rows"][0]["kind"], "aac");
+        assert_eq!(answer["rows"][0]["label"], "AAC audio 192k");
     }
 
     #[test]
@@ -2652,6 +4200,11 @@ mod tests {
         assert_eq!(streamable_id("https://streamable.com/e/dnd1").as_deref(), Some("dnd1"));
         assert_eq!(streamable_id("https://streamable.com/s/okkqk/drxjds").as_deref(), Some("drxjds"));
         assert_eq!(streamable_id("https://streamable.com/"), None);
+        let data = json!({"status": 2, "files": {"mp4": {"url": "//cdn-cf-east.streamable.com/video/mp4/dnd1.mp4", "height": 720}}});
+        let rows = streamable_rows_from_data(&data);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].url, "https://cdn-cf-east.streamable.com/video/mp4/dnd1.mp4");
+        assert_eq!(rows[0].height, Some(720));
     }
 
     #[test]
@@ -2671,6 +4224,14 @@ mod tests {
         assert!(u.contains("sig=sig%2B1"));
         assert!(u.contains("token=%7B%22vod_id%22%3A1%7D"));
         assert_eq!(cookie_value(Some("a=1; auth-token=abc; b=2"), "auth-token"), Some("abc"));
+        assert_eq!(twitch_clip_slug("https://clips.twitch.tv/FaintLightGullWholeWheat").as_deref(), Some("FaintLightGullWholeWheat"));
+        assert_eq!(twitch_clip_slug("https://www.twitch.tv/xqc/clip/CulturedAmazingKuduDatSheffy-TiZ_-ixAGYR3y2Uy").as_deref(), Some("CulturedAmazingKuduDatSheffy-TiZ_-ixAGYR3y2Uy"));
+        assert_eq!(twitch_clip_slug("https://clips.twitch.tv/embed?clip=InquisitiveBreakableYogurtJebaited").as_deref(), Some("InquisitiveBreakableYogurtJebaited"));
+        assert_eq!(twitch_channel("https://www.twitch.tv/monstercat").as_deref(), Some("monstercat"));
+        assert_eq!(twitch_channel("https://player.twitch.tv/?channel=lotsofs").as_deref(), Some("lotsofs"));
+        assert_eq!(twitch_channel("https://www.twitch.tv/directory"), None);
+        let live = twitch_usher_url("api/channel/hls/monstercat", "tok", "sig");
+        assert!(live.starts_with("https://usher.ttvnw.net/api/channel/hls/monstercat.m3u8?"));
     }
 
     #[test]
@@ -2710,7 +4271,11 @@ mod tests {
         assert_eq!(rows[0].kind, "hls");
         assert!(rows[0].url.contains("f=sd&v=1"));
         assert_eq!(rows[1].kind, "subtitle");
-        assert_eq!(rows[1].lang.as_deref(), Some("en"));
+        let ad = r#"<shreddit-player post-promoted src="https://cf.v.redd.it/ad/HLSPlaylist.m3u8"></shreddit-player>
+<shreddit-player src="https://v.redd.it/post/HLSPlaylist.m3u8"></shreddit-player>"#;
+        let rows = reddit_rows_from_html(ad);
+        assert_eq!(rows.len(), 1);
+        assert!(rows[0].url.contains("/post/"));
     }
 
     #[test]
@@ -2838,6 +4403,100 @@ mod tests {
     }
 
     #[test]
+    fn tumblr_ids_meta_and_media_urls() {
+        assert_eq!(
+            tumblr_post("https://maskofthedragon.tumblr.com/post/626907179849564160/mona-talking"),
+            Some(("maskofthedragon".into(), "626907179849564160".into()))
+        );
+        assert_eq!(
+            tumblr_post("https://www.tumblr.com/autumnsister/765162750456578048?source=share"),
+            Some(("autumnsister".into(), "765162750456578048".into()))
+        );
+        let html = r#"<meta property="og:video" content="https://va.media.tumblr.com/tumblr_ab_720.mp4">
+        <iframe src="https://www.tumblr.com/video/maskofthedragon/626907179849564160/abc/"></iframe>"#;
+        assert_eq!(
+            html_meta_content(html, "og:video").as_deref(),
+            Some("https://va.media.tumblr.com/tumblr_ab_720.mp4")
+        );
+        assert_eq!(
+            tumblr_iframe_url(html, "maskofthedragon", "626907179849564160").as_deref(),
+            Some("https://www.tumblr.com/video/maskofthedragon/626907179849564160/abc/")
+        );
+        let mut rows = vec![];
+        tumblr_push(&mut rows, "https://va.media.tumblr.com/tumblr_ab_720.mp4", "HD");
+        tumblr_push(&mut rows, "https://64.media.tumblr.com/poster.jpg", "");
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].height, Some(720));
+        assert_eq!(rows[0].label, "MP4 720p HD");
+    }
+
+    #[test]
+    fn assigned_json_stops_before_trailing_javascript() {
+        let html = r#"<script>window.__INITIAL_STATE__={"videoData":{"bvid":"BV1abc123456"}};(boot());</script>"#;
+        let state = assigned_json(html, "window.__INITIAL_STATE__").unwrap();
+        assert_eq!(state["videoData"]["bvid"], "BV1abc123456");
+    }
+
+    #[test]
+    fn bilibili_ids_and_dash_rows_pair_video_with_audio() {
+        assert_eq!(
+            bilibili_page_id("https://www.bilibili.com/video/BV1jL41167ZG/?p=2"),
+            Some((Some("BV1jL41167ZG".into()), None, 2))
+        );
+        assert_eq!(
+            bilibili_page_id("https://www.bilibili.com/video/av170001"),
+            Some((None, Some("170001".into()), 1))
+        );
+        // A Unicode path segment is not a BV/AV id; byte slicing must not
+        // panic before the prefix comparison rejects it.
+        assert_eq!(bilibili_page_id("https://www.bilibili.com/video/éééééé"), None);
+        assert_eq!(
+            bilibili_cid_from_media_url("https://upos.example/upgcxcode/78/05/25540578/25540578-1-16.mp4?e=x"),
+            Some(25540578)
+        );
+        let play = serde_json::json!({
+            "support_formats": [{"quality": 80, "new_description": "1080P 高清"}],
+            "dash": {
+                "video": [
+                    {"baseUrl": "https://upos.example/v1080.m4s", "height": 1080, "width": 1920,
+                     "bandwidth": 2_500_000, "codecs": "avc1.640032", "id": 80},
+                    {"baseUrl": "https://upos.example/v720.m4s", "height": 720, "width": 1280,
+                     "bandwidth": 1_200_000, "codecs": "hev1.1.6.L120.90", "id": 64}
+                ],
+                "audio": [
+                    {"baseUrl": "https://upos.example/a64.m4s", "bandwidth": 64000, "codecs": "mp4a.40.2"},
+                    {"baseUrl": "https://upos.example/a128.m4s", "bandwidth": 128000, "codecs": "mp4a.40.2"}
+                ],
+                "flac": {"audio": {"baseUrl": "https://upos.example/flac.m4s", "bandwidth": 900000, "codecs": "flac"}}
+            }
+        });
+        let rows = bilibili_rows_from_play(&play);
+        assert_eq!(rows.len(), 5);
+        assert_eq!(rows[0].height, Some(1080));
+        assert_eq!(rows[0].audio.as_deref(), Some("https://upos.example/a128.m4s"));
+        assert!(rows[0].label.contains("video only"));
+        assert!(rows[1].label.contains("HEVC"));
+        assert_eq!(rows[2].label, "FLAC audio 900k");
+        assert_eq!(rows[3].kind, "m4a");
+        assert_eq!(rows[3].label, "M4A audio 128k");
+    }
+
+    #[test]
+    fn bilibili_wbi_signing_sanitizes_sorts_and_hashes() {
+        let mut params = std::collections::BTreeMap::new();
+        params.insert("bvid".into(), "BV1test".into());
+        params.insert("cid".into(), "123".into());
+        params.insert("dm_img_inter".into(), "a!'()*b".into());
+        let signed = bilibili_sign_wbi(params, "0123456789abcdef0123456789abcdef");
+        assert!(signed.contains("bvid=BV1test"));
+        assert!(signed.contains("cid=123"));
+        assert!(signed.contains("dm_img_inter=ab"));
+        assert!(signed.contains("wts="));
+        assert!(signed.ends_with(|c: char| c.is_ascii_hexdigit()));
+        assert!(signed.contains("&w_rid="));
+    }
+
+    #[test]
     fn json_strings_handle_escapes_and_repeats() {
         let html = r#""a":"x\"y","a": "x\"y","a":null,"a":"é""#;
         assert_eq!(
@@ -2854,7 +4513,11 @@ mod tests {
         let Ok(page) = std::env::var("WDM_LIVE_SITE") else {
             return;
         };
-        let r = site_media(&json!({"page": page}));
+        let mut request = json!({"page": page});
+        if let Ok(html_path) = std::env::var("WDM_LIVE_HTML") {
+            request["html"] = json!(std::fs::read_to_string(html_path).unwrap());
+        }
+        let r = site_media(&request);
         println!("{}", serde_json::to_string_pretty(&r).unwrap());
         assert_eq!(r["ok"], true);
     }

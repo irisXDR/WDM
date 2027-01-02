@@ -82,6 +82,7 @@ const DISK_FLOOR: u64 = 64 * 1024 * 1024;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 const READ_TIMEOUT: Duration = Duration::from_secs(30);
 const READ_TIMEOUT_PATIENT: Duration = Duration::from_secs(300);
+const DAILYMOTION_DIRECTOR_TIMEOUT: Duration = Duration::from_secs(6);
 /// Start with a burst of connections, then the ceiling
 /// doubles every wave (4, 8, 16, ...), capped by the configured maximum.
 /// See `ramp_target`.
@@ -1225,7 +1226,9 @@ impl Engine {
                 // Segments may be fragmented MP4 (.m4s) rather than
                 // MPEG-TS: the concat is then a valid fMP4 and its name should
                 // say .mp4, whatever probe guessed.
-                if Self::is_fmp4(&item.part_path()) && !item.filename.ends_with(".mp4") {
+                if Self::is_fmp4(&item.part_path())
+                    && !(item.filename.ends_with(".mp4") || item.filename.ends_with(".m4a"))
+                {
                     // The part file and sidecars are named after the target,
                     // so they move with the rename, or the finish path looks
                     // for a part that isn't there.
@@ -1247,7 +1250,9 @@ impl Engine {
                 // It can change the byte count (TS overhead gone) and can be
                 // interrupted; both must reach `res` before the finish path
                 // stats the output.
-                if item.filename.ends_with(".mp4") && !hls_matroska(item.variant.as_deref()) {
+                if (item.filename.ends_with(".mp4") || item.filename.ends_with(".m4a"))
+                    && !hls_matroska(item.variant.as_deref())
+                {
                     match self.remux_hls(&item, &ctl) {
                         Ok(Some(sz)) => res = Ok(sz),
                         Ok(None) => {
@@ -1255,10 +1260,12 @@ impl Engine {
                             if crate::mpegts::kind_of(&item.part_path()) == crate::mpegts::Kind::Ts
                             {
                                 let (old_part, old_side) = (item.part_path(), item.sidecar_path());
-                                item.filename = format!(
-                                    "{}.ts",
-                                    item.filename.strip_suffix(".mp4").unwrap_or(&item.filename)
-                                );
+                                let stem = item
+                                    .filename
+                                    .strip_suffix(".mp4")
+                                    .or_else(|| item.filename.strip_suffix(".m4a"))
+                                    .unwrap_or(&item.filename);
+                                item.filename = format!("{}.ts", stem);
                                 let _ = std::fs::rename(&old_part, item.part_path());
                                 let _ = std::fs::rename(&old_side, item.sidecar_path());
                             }
@@ -4383,14 +4390,13 @@ pub fn probe(item: &DownloadItem, opts: &EngOpts) -> Result<ProbeInfo, RunErr> {
             o.resp_cookies = Some((util::host_of(url), jar.join("; ")));
         }
         call_follow(url, None, |u, _| {
-            item_headers(
-                agent_for_item(&o, item, u, false)
-                    .get(u)
-                    .set("Range", "bytes=0-0"),
-                item,
-                u,
-                &o,
-            )
+            let mut req = agent_for_item(&o, item, u, false)
+                .get(u)
+                .set("Range", "bytes=0-0");
+            if dailymotion_director(u) {
+                req = req.timeout(DAILYMOTION_DIRECTOR_TIMEOUT);
+            }
+            item_headers(req, item, u, &o)
         })
     };
 
@@ -4438,13 +4444,16 @@ pub fn probe(item: &DownloadItem, opts: &EngOpts) -> Result<ProbeInfo, RunErr> {
         |pos| format!("bytes={pos}-{pos}"),
     );
     let mut head = call_follow(&item.url, post, |u, wants_post| {
-        let req = if wants_post {
+        let mut req = if wants_post {
             agent_for_item(opts, item, u, false).post(u)
         } else {
             agent_for_item(opts, item, u, false)
                 .get(u)
                 .set("Range", &range)
         };
+        if post.is_none() && dailymotion_director(u) {
+            req = req.timeout(DAILYMOTION_DIRECTOR_TIMEOUT);
+        }
         let mut req = item_headers(req, item, u, opts);
         if let Some((file, _)) = conditional.filter(|(_, target)| u == *target) {
             if let Some(etag) = &file.etag {
@@ -4607,7 +4616,20 @@ pub fn probe(item: &DownloadItem, opts: &EngOpts) -> Result<ProbeInfo, RunErr> {
             // everything; a dead link stays a dead link, not a generic
             // "Cannot connect". Its connection closes first (drop), or a
             // server limiting connections would count it against the retry.
-            let resp = match ranged_probe(&item.url, &jar) {
+            // Dailymotion's director randomly wedges individual reads even
+            // when the signed playlist is valid; match yt-dlp's three-try
+            // shape, but with short timeouts so a dead read doesn't cost 30s.
+            let retry_director = dailymotion_director(&item.url);
+            let mut probe_answer = ranged_probe(&item.url, &jar);
+            if retry_director {
+                for _ in 1..3 {
+                    if probe_answer.is_ok() {
+                        break;
+                    }
+                    probe_answer = ranged_probe(&item.url, &jar);
+                }
+            }
+            let resp = match probe_answer {
                 Ok(r) => r,
                 Err(e) => {
                     // A windowed googlevideo URL may 403 even bytes=0-0 on a
@@ -6343,6 +6365,18 @@ fn hls_variant_choices(text: &str, base: &str, want: Option<&str>) -> Vec<String
 }
 
 /// The HLS quality list: one row per variant, best first.
+/// Strong URL/layout hints that a media playlist is audio-only. Master
+/// playlists declare audio renditions explicitly; a player can instead hand
+/// us a bare media playlist such as SoundCloud's `/aac_160k/.../playlist`.
+fn hls_audio_playlist_hint(base: &str) -> bool {
+    let path = url::Url::parse(base)
+        .map(|u| u.path().to_ascii_lowercase())
+        .unwrap_or_else(|_| base.split(['?', '#']).next().unwrap_or("").to_ascii_lowercase());
+    path.split('/').any(|part| {
+        part.starts_with("aac") || part.starts_with("mp3") || part.starts_with("opus") || part.contains("audio")
+    })
+}
+
 pub fn hls_ladder(text: &str, base: &str) -> Vec<crate::dash::Quality> {
     let mut rows: Vec<crate::dash::Quality> = hls_variants(text, base)
         .into_iter()
@@ -6362,6 +6396,8 @@ pub fn hls_ladder(text: &str, base: &str) -> Vec<crate::dash::Quality> {
                 " AV1"
             } else if codecs.contains("hvc") || codecs.contains("hev") {
                 " HEVC"
+            } else if codecs.contains("vp09") || codecs.contains("vp9") {
+                " VP9"
             } else {
                 ""
             };
@@ -6425,17 +6461,20 @@ pub fn hls_ladder(text: &str, base: &str) -> Vec<crate::dash::Quality> {
         let media = hls_parse(text, base);
         if !media.protected && !media.segs.is_empty() {
             let subtitle = media.segs.iter().all(|(uri, _)| is_vtt_url(uri));
+            let audio_only = !subtitle && hls_audio_playlist_hint(base);
             rows.push(crate::dash::Quality {
                 id: base.to_owned(),
                 label: if subtitle {
                     "VTT subtitles"
+                } else if audio_only {
+                    "M4A audio"
                 } else {
                     "HLS stream"
                 }
                 .into(),
                 height: None,
                 bandwidth: 0,
-                audio_only: false,
+                audio_only,
                 size: None,
                 subtitle,
                 lang: None,
@@ -6545,7 +6584,12 @@ pub fn media_ladder(msg: &serde_json::Value) -> serde_json::Value {
     // captures it): no second request, which a one-time token would refuse
     // anyway.
     let (fin, text) = match s("body").filter(|b| b.len() <= 4 * 1024 * 1024) {
-        Some(b) => (url.to_string(), b.to_string()),
+        Some(b) => {
+            let base = s("body_url")
+                .filter(|u| u.starts_with("http://") || u.starts_with("https://"))
+                .unwrap_or(url);
+            (base.to_string(), b.to_string())
+        }
         None => match fetch_ladder_manifest(url, &s) {
             Ok(v) => v,
             Err(e) => return json!({"ok": false, "err": e}),
@@ -6609,26 +6653,66 @@ pub fn media_ladder(msg: &serde_json::Value) -> serde_json::Value {
     reply
 }
 
+fn dailymotion_director(url: &str) -> bool {
+    util::host_of(url).eq_ignore_ascii_case("cdndirector.dailymotion.com")
+}
+
+fn dailymotion_noise_step(seed: &mut u64) -> u64 {
+    *seed ^= *seed << 13;
+    *seed ^= *seed >> 7;
+    *seed ^= *seed << 17;
+    *seed
+}
+
+fn dailymotion_noise_text(seed: &mut u64, min: usize, max: usize) -> String {
+    const LETTERS: &[u8] = b"bcdfghjklmnpqrstvwxz";
+    let len = min + (dailymotion_noise_step(seed) as usize % (max - min + 1));
+    (0..len)
+        .map(|_| LETTERS[dailymotion_noise_step(seed) as usize % LETTERS.len()] as char)
+        .collect()
+}
+
+fn dailymotion_noise_headers() -> Vec<(String, String)> {
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos() as u64)
+        .unwrap_or(0x9e3779b97f4a7c15);
+    let mut seed = now ^ SEQ.fetch_add(0x9e3779b97f4a7c15, Ordering::Relaxed);
+    if seed == 0 {
+        seed = 0x2f6e2b1fd213ad89;
+    }
+    let count = 2 + (dailymotion_noise_step(&mut seed) as usize % 7);
+    (0..count)
+        .map(|_| (
+            dailymotion_noise_text(&mut seed, 8, 24),
+            dailymotion_noise_text(&mut seed, 16, 32),
+        ))
+        .collect()
+}
+
 /// Fetch a manifest for `media_ladder` with the page's request context.
 fn fetch_ladder_manifest<'a>(
     url: &str,
     s: &dyn Fn(&str) -> Option<&'a str>,
 ) -> Result<(String, String), String> {
+    let dm_director = dailymotion_director(url);
     let mut b = ureq::AgentBuilder::new()
-        .timeout(Duration::from_secs(20))
+        // The Dailymotion director either answers quickly or wedges the read;
+        // don't hold the extension's browser-side fallback hostage for a
+        // minute while the retry shapes run.
+        .timeout(if dm_director {
+            DAILYMOTION_DIRECTOR_TIMEOUT
+        } else {
+            Duration::from_secs(20)
+        })
         .redirects(8)
         .tls_config(net::tls_config())
         .resolver(net::resolve_v4_first);
     if let Some(p) = s("proxy").and_then(|p| ureq::Proxy::new(p).ok()) {
         b = b.proxy(p);
     }
-    let mut req = b.build().get(url).set(
-        "User-Agent",
-        s("user_agent").unwrap_or("Mozilla/5.0 (Windows NT 10.0; Win64; x64) WDM/1.0"),
-    );
-    if let Some(r) = s("referer") {
-        req = req.set("Referer", r);
-    }
+    let agent = b.build();
     // The browser's jar only goes to the host it was read for (or its media
     // family); without `cookie_url` it isn't sent at all.
     let jar_host = s("cookie_url").map(util::host_of).unwrap_or_default();
@@ -6636,10 +6720,39 @@ fn fetch_ladder_manifest<'a>(
     let jar_ok = !jar_host.is_empty()
         && (jar_host.eq_ignore_ascii_case(&req_host)
             || media_family(&req_host).is_some_and(|f| media_family(&jar_host) == Some(f)));
-    if let Some(c) = s("cookies").filter(|_| jar_ok) {
-        req = req.set("Cookie", c);
+    let build_request = |noise: bool| {
+        let mut req = agent.get(url).set(
+            "User-Agent",
+            s("user_agent").unwrap_or("Mozilla/5.0 (Windows NT 10.0; Win64; x64) WDM/1.0"),
+        );
+        if let Some(r) = s("referer") {
+            req = req.set("Referer", r);
+        }
+        if let Some(c) = s("cookies").filter(|_| jar_ok) {
+            req = req.set("Cookie", c);
+        }
+        if noise {
+            for (name, value) in dailymotion_noise_headers() {
+                req = req.set(&name, &value);
+            }
+        }
+        req
+    };
+    // Dailymotion's manifest director intermittently rejects ordinary
+    // non-browser clients at its edge. yt-dlp's durable workaround is a
+    // spray of meaningless consonant-only headers on the FIRST director
+    // request (not only after a refusal); unlike TLS impersonation that is
+    // portable here. Other hosts keep the normal header shape.
+    let mut result = build_request(dm_director).call();
+    if result.is_err() && dm_director {
+        for _ in 0..2 {
+            result = build_request(true).call();
+            if result.is_ok() {
+                break;
+            }
+        }
     }
-    let resp = req.call().map_err(|e| e.to_string())?;
+    let resp = result.map_err(|e| e.to_string())?;
     let fin = resp.get_url().to_string();
     let mut text = String::new();
     http_body::reader(resp, 0, None)
@@ -6733,7 +6846,7 @@ fn hls_download_name(name: &str, variant: Option<&str>) -> String {
 fn hls_out_name(name: &str, have_ff: bool) -> String {
     // A subtitle track picked from the quality list keeps its own type.
     let lower = name.to_ascii_lowercase();
-    if [".vtt", ".ttml", ".srt", ".dfxp"]
+    if [".vtt", ".ttml", ".srt", ".dfxp", ".m4a"]
         .iter()
         .any(|e| lower.ends_with(e))
     {
@@ -6790,9 +6903,24 @@ impl Engine {
         url: &str,
         opts: &EngOpts,
     ) -> Result<(String, String), RunErr> {
-        match call_follow(url, None, |u, _| {
-            item_headers(agent_for_item(opts, item, u, false).get(u), item, u, opts)
-        }) {
+        let retry_director = dailymotion_director(url);
+        let tries = if retry_director { 3 } else { 1 };
+        let mut answer = None;
+        for attempt in 0..tries {
+            let result = call_follow(url, None, |u, _| {
+                let mut req = agent_for_item(opts, item, u, false).get(u);
+                if dailymotion_director(u) {
+                    req = req.timeout(DAILYMOTION_DIRECTOR_TIMEOUT);
+                }
+                item_headers(req, item, u, opts)
+            });
+            let last = attempt + 1 == tries;
+            if result.is_ok() || last {
+                answer = Some(result);
+                break;
+            }
+        }
+        match answer.unwrap() {
             Ok(r) => read_manifest(r),
             Err(CallErr::Refused(m)) => Err(RunErr::Msg(m)),
             Err(CallErr::Http(e)) => {
@@ -8520,6 +8648,38 @@ impl Engine {
                     if let Some(new) = yt_remint(item, url, 0, opts) {
                         return self.fetch_file(&new, item, path, ctl, opts);
                     }
+                    // Bilibili's upos CDN is the clearest non-YouTube case of
+                    // a signed object that refuses both plain GETs and
+                    // open-ended ranges but serves exact closed ranges. The
+                    // windowed lane already implements those bounded reads;
+                    // use it as a fallback rather than declaring the pair
+                    // undownloadable after the plain probe shape fails. Ask
+                    // byte zero first: on these CDNs a range beyond EOF can
+                    // answer 200 with the whole object, and a finished resume
+                    // lane must not be needlessly restarted.
+                    if have > 0 {
+                        let complete = call_follow(url, None, |u, _| {
+                            item_headers(
+                                agent_for_item(opts, item, u, false)
+                                    .get(u)
+                                    .set("Range", "bytes=0-0"),
+                                item,
+                                u,
+                                opts,
+                            )
+                        })
+                        .ok()
+                        .and_then(|r| {
+                            r.header("Content-Range")
+                                .and_then(http_body::content_range)
+                                .and_then(|(_, _, total)| total)
+                        })
+                        .is_some_and(|total| total == have);
+                        if complete {
+                            return Ok(());
+                        }
+                    }
+                    return self.fetch_windowed(url, item, path, ctl, opts);
                 }
                 return Err(e.into());
             }
@@ -10157,6 +10317,13 @@ fn media_family(host: &str) -> Option<&'static str> {
         ("rumble", &["rumble.com", "rumble.cloud", "rmbl.ws"]),
         ("soundcloud", &["soundcloud.com", "sndcdn.com", "soundcloud.cloud"]),
         ("pinterest", &["pinterest.com", "pinimg.com"]),
+        ("odysee", &["odysee.com", "lbry.tv", "odycdn.com"]),
+        ("bilibili", &[
+            "bilibili.com", "b23.tv", "bilivideo.com", "acgvideo.com",
+            // Bilibili's signed upos object store is a dedicated Akamai
+            // subdomain; do not widen this to all of akamaized.net.
+            "upos-hz-mirrorakam.akamaized.net",
+        ]),
     ];
     FAMILIES.iter().find_map(|(fam, kin)| {
         kin.iter()
@@ -10213,6 +10380,15 @@ fn item_headers(
 ) -> ureq::Request {
     let ua = item.user_agent.as_deref().unwrap_or(&opts.ua);
     let mut r = req.set("User-Agent", ua).set("Accept-Encoding", "identity");
+    // yt-dlp's Dailymotion workaround applies to the actual download too,
+    // not only to quality-list extraction: the director intermittently
+    // blocks ordinary non-browser header shapes. Consonant-only names cannot
+    // collide with real HTTP headers.
+    if dailymotion_director(url) {
+        for (name, value) in dailymotion_noise_headers() {
+            r = r.set(&name, &value);
+        }
+    }
     for (n, v) in browser_headers(item, url) {
         r = r.set(&n, &v);
     }
@@ -10552,6 +10728,22 @@ mod tests {
             Some("k=v")
         );
         assert!(cookies_for(&it2, "https://elsewhere.net/f.bin").is_none());
+        // Bilibili page cookies reach its media CDN and dedicated upos
+        // object-store host, but not Akamai in general.
+        let bili = item_with(
+            "https://upos-hz-mirrorakam.akamaized.net/upgcxcode/v.m4s",
+            Some("https://www.bilibili.com/video/BV1test"),
+            Some("SESSDATA=1"),
+        );
+        assert_eq!(
+            cookies_for(&bili, "https://upos-hz-mirrorakam.akamaized.net/upgcxcode/v.m4s"),
+            Some("SESSDATA=1")
+        );
+        assert_eq!(
+            cookies_for(&bili, "https://upos-sz-mirrorcosov.bilivideo.com/upgcxcode/v.m4s"),
+            Some("SESSDATA=1")
+        );
+        assert!(cookies_for(&bili, "https://unrelated.akamaized.net/v").is_none());
         // And a youtube referer's jar never leaks to foreign hosts.
         assert!(cookies_for(&it, "https://tracker.example/x").is_none());
 
@@ -10571,6 +10763,7 @@ mod tests {
             ("soundcloud.com", "cf-media.sndcdn.com"),
             ("soundcloud.com", "playback.media-streaming.soundcloud.cloud"),
             ("pinterest.com", "v1.pinimg.com"),
+            ("odysee.com", "player.odycdn.com"),
         ] {
             let mut it = item_with(&format!("https://{media}/v"), None, Some("sid=1"));
             it.cookie_host = Some(capture.into());
@@ -11010,6 +11203,19 @@ mod tests {
     }
 
     #[test]
+    fn hls_ladder_distinguishes_vp9_renditions() {
+        let master = "#EXTM3U
+#EXT-X-STREAM-INF:BANDWIDTH=1000,RESOLUTION=1280x720,CODECS=\"avc1.4d401f,mp4a.40.2\"
+avc.m3u8
+#EXT-X-STREAM-INF:BANDWIDTH=1000,RESOLUTION=1280x720,CODECS=\"vp09.00.40.08,mp4a.40.2\"
+vp9.m3u8
+";
+        let rows = hls_ladder(master, "https://cdn.example/master.m3u8");
+        let labels: Vec<&str> = rows.iter().map(|r| r.label.as_str()).collect();
+        assert_eq!(labels, vec!["MP4 720p HD", "MP4 720p HD VP9"]);
+    }
+
+    #[test]
     fn hls_panel_offers_a_standalone_media_playlist() {
         let url = "https://media.invalid/stream.m3u8";
         let media = "#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXTINF:4,\nclip.ts\n#EXT-X-ENDLIST\n";
@@ -11028,6 +11234,25 @@ mod tests {
         assert_eq!(inspect(&protected)["protected"], true);
         assert!(inspect(&protected)["rows"].as_array().unwrap().is_empty());
         assert!(inspect("#EXTM3U\n")["rows"].as_array().unwrap().is_empty());
+        let audio = media_ladder(&serde_json::json!({
+            "url": "https://media-streaming.example/aac_160k/id/playlist.m3u8",
+            "body": "#EXTM3U\n#EXT-X-TARGETDURATION:10\n#EXTINF:10,\ndata0.m4s\n#EXT-X-ENDLIST\n",
+        }));
+        assert_eq!(audio["rows"][0]["audio_only"], true);
+        assert_eq!(audio["rows"][0]["label"], "M4A audio");
+        assert_eq!(hls_download_name("track.m4a", None), "track.m4a");
+    }
+
+    #[test]
+    fn dailymotion_noise_headers_keep_ytdlp_shape() {
+        let headers = dailymotion_noise_headers();
+        assert!((2..=8).contains(&headers.len()));
+        for (name, value) in headers {
+            assert!((8..=24).contains(&name.len()));
+            assert!((16..=32).contains(&value.len()));
+            assert!(name.bytes().all(|b| b"bcdfghjklmnpqrstvwxz".contains(&b)));
+            assert!(value.bytes().all(|b| b"bcdfghjklmnpqrstvwxz".contains(&b)));
+        }
     }
 
     /// A manifest the page already fetched is parsed as given, with no
@@ -11042,6 +11267,12 @@ mod tests {
         assert_eq!(v["kind"], "hls");
         assert_eq!(v["self_contained_renditions"], true);
         assert_eq!(v["rows"][0]["id"], "https://media.invalid/s/720/i.m3u8");
+        let redirected = media_ladder(&serde_json::json!({
+            "url": "https://media.invalid/s/master.m3u8",
+            "body_url": "https://cdn.invalid/final/master.m3u8",
+            "body": "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=2800000,RESOLUTION=1280x720\n720/i.m3u8\n",
+        }));
+        assert_eq!(redirected["rows"][0]["id"], "https://cdn.invalid/final/720/i.m3u8");
         let split = media_ladder(&serde_json::json!({"url":"https://media.invalid/m.m3u8",
             "body":"#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"g\",URI=\"a.m3u8\"\n#EXT-X-STREAM-INF:BANDWIDTH=200000,AUDIO=\"g\"\nv.m3u8"}));
         assert_eq!(split["self_contained_renditions"], false);
@@ -12465,6 +12696,14 @@ busy"
     /// Range-capable two-file server for the A/V pair tests; records
     /// every request's path and Range header.
     fn pair_server(v: Vec<u8>, a: Vec<u8>) -> (String, Arc<Mutex<Vec<String>>>) {
+        pair_server_shape(v, a, false)
+    }
+
+    fn pair_server_shape(
+        v: Vec<u8>,
+        a: Vec<u8>,
+        closed_only: bool,
+    ) -> (String, Arc<Mutex<Vec<String>>>) {
         use std::io::{BufRead, BufReader, Write};
         let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let base = format!("http://127.0.0.1:{}", l.local_addr().unwrap().port());
@@ -12499,6 +12738,15 @@ busy"
                     let body = if path.starts_with("/v") { v } else { a };
                     let n = body.len() as u64;
                     let mut w = s;
+                    let closed_range = range
+                        .split_once('-')
+                        .is_some_and(|(_, end)| !end.trim().is_empty());
+                    if closed_only && !closed_range {
+                        let _ = w.write_all(
+                            b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                        );
+                        return;
+                    }
                     let (a0, b0) = match range.split_once('-') {
                         Some((x, y)) => (
                             x.parse::<u64>().unwrap_or(0),
@@ -12598,6 +12846,46 @@ busy"
         assert!(log.contains(&"/v.mp4 150000-".to_string()), "{log:?}");
         assert!(log.contains(&format!("/a.m4a {}-", a.len())), "{log:?}");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn av_pair_retries_plain_get_refusals_as_closed_ranges() {
+        let (video, audio) = crate::mpegts::tests::transport_pair();
+        let sizes = (video.len(), audio.len());
+        let (base, log) = pair_server_shape(video, audio, true);
+        let dir = tempfile::tempdir().unwrap();
+        let mut item = DownloadItem::new(
+            43,
+            format!("{base}/video"),
+            dir.path().to_path_buf(),
+            "Video".into(),
+        );
+        item.filename = "capture.mp4".into();
+        item.audio_url = Some(format!("{base}/audio"));
+        let final_path = dir.path().join("capture.ts");
+        let (tx, rx) = mpsc::channel();
+        let engine = Engine::new(tx, 0, false, crate::quota::Quota::disabled());
+        engine.start(item, opts_with(false));
+        loop {
+            match rx.recv_timeout(Duration::from_secs(10)).unwrap() {
+                EngineEvent::Complete { path, .. } => {
+                    assert_eq!(path, final_path);
+                    break;
+                }
+                EngineEvent::State {
+                    state: DLState::Error,
+                    status,
+                    ..
+                } => panic!("{status}"),
+                _ => {}
+            }
+        }
+        assert!(final_path.metadata().unwrap().len() as usize > sizes.0 + sizes.1);
+        let log = log.lock().unwrap();
+        assert!(log.contains(&"/video ".to_string()), "plain video probe missing: {log:?}");
+        assert!(log.contains(&"/audio ".to_string()), "plain audio probe missing: {log:?}");
+        assert!(log.iter().any(|x| x.starts_with("/video 0-") && !x.ends_with('-')), "{log:?}");
+        assert!(log.iter().any(|x| x.starts_with("/audio 0-") && !x.ends_with('-')), "{log:?}");
     }
 
     #[test]
@@ -15862,6 +16150,55 @@ busy"
         let path = loop {
             match rx
                 .recv_timeout(Duration::from_secs(120))
+                .expect("engine stalled")
+            {
+                EngineEvent::Complete { path, .. } => break path,
+                EngineEvent::State {
+                    state: DLState::Error,
+                    status,
+                    ..
+                } => panic!("failed: {status}"),
+                _ => {}
+            }
+        };
+        let bytes = std::fs::metadata(&path).unwrap().len();
+        println!(
+            "saved {} ({} bytes, {})",
+            path.display(),
+            bytes,
+            Engine::sniff_container(&path)
+        );
+        assert!(bytes > 0);
+    }
+
+    /// Opt-in arbitrary video+audio pair (`WDM_LIVE_AV_VIDEO`,
+    /// `WDM_LIVE_AV_AUDIO`, optional `WDM_LIVE_AV_REFERER`): exercises the
+    /// same paired lanes used by site-extracted DASH media without coupling
+    /// the test to one site's API.
+    #[test]
+    #[ignore]
+    fn live_av_pair() {
+        let (Ok(video), Ok(audio)) = (
+            std::env::var("WDM_LIVE_AV_VIDEO"),
+            std::env::var("WDM_LIVE_AV_AUDIO"),
+        ) else {
+            return;
+        };
+        let dir = std::env::temp_dir().join(format!("wdm_avpair_live_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut item = DownloadItem::new(79, video, dir.clone(), "General".into());
+        item.filename = std::env::var("WDM_LIVE_AV_NAME").unwrap_or_else(|_| "av-pair.mp4".into());
+        item.audio_url = Some(audio);
+        item.referer = std::env::var("WDM_LIVE_AV_REFERER").ok();
+        let (tx, rx) = mpsc::channel();
+        let eng = Engine::new(tx, 0, false, crate::quota::Quota::disabled());
+        let mut opts = opts_with(false);
+        opts.ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36".into();
+        eng.start(item, opts);
+        let path = loop {
+            match rx
+                .recv_timeout(Duration::from_secs(180))
                 .expect("engine stalled")
             {
                 EngineEvent::Complete { path, .. } => break path,

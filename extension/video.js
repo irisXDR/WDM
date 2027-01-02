@@ -300,10 +300,11 @@
             (cur.querySelector("source") && cur.querySelector("source").src) || "";
     }
 
-    function send(u, variant, filename) {
+    function send(u, variant, filename, audio, stream) {
         if (!cur || hideStreamPlayer(cur)) return;
         try {
-            chrome.runtime.sendMessage({ wdm: "video_dl", src: u, variant, filename, page: location.href }, (r) => {
+            chrome.runtime.sendMessage({ wdm: "video_dl", src: u, variant, filename, audio, page: location.href,
+                selfContained: stream?.selfContained, audioRendition: stream?.audioRendition, subtitle: stream?.subtitle }, (r) => {
                 // The add can still die downstream (app closed, host relay
                 // failed); the worker replies honestly, so flash it on the
                 // pill instead of looking broken.
@@ -371,7 +372,7 @@
         note(panel, msg("videoPillLooking", "Looking for the qualities…"));
         const src = directSrc();
         const own = src && /^https?:/i.test(src);
-        const pick = (m) => () => send(m.url, m.variant, m.filename);
+        const pick = (m) => () => send(m.url, m.variant, m.filename, m.audio, m);
         let merged = false;
         const add = (box, m) => {
             const { text, size } = splitRow(m, merged);

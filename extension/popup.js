@@ -145,7 +145,8 @@ chrome.runtime.sendMessage({ wdm: "media_list", tabId: TAB_ID }, (r) => {
                 wdm: "download_media", url: m.url,
                 referer: m.referer, filename: m.filename,
                 frameId: m.frameId, documentId: m.documentId,
-                variant: m.variant, tabId: TAB_ID,
+                variant: m.variant, audio: m.audio, tabId: TAB_ID,
+                selfContained: m.selfContained, audioRendition: m.audioRendition, subtitle: m.subtitle,
             }, (r) => {
                 if (r && r.ok) { row.remove(); return; }
                 btn.disabled = false;

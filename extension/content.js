@@ -282,6 +282,37 @@ chrome.runtime.onMessage.addListener((msg, _s, reply) => {
         setTimeout(() => window.alert(String(msg.text)), 0);
         return;
     }
+    // Site API probe relay: like youtubei below, some site endpoints only
+    // answer correctly from the browser page's own network/TLS/session.
+    if (msg && msg.wdm === "site_probe" && msg.site) {
+        const site = String(msg.site);
+        let done = false;
+        const finish = (data) => {
+            if (done) return;
+            done = true;
+            window.removeEventListener("message", onRes);
+            reply({ data: data || null });
+        };
+        const ptok = "s" + Math.random() + Date.now();
+        const onRes = (e) => {
+            if (e.source !== window || !e.data || e.data.__wdm !== true) return;
+            if (e.data.probed !== "site" || e.data.site !== site) return;
+            if (e.data.tok !== ptok) return;
+            finish(e.data.data);
+        };
+        window.addEventListener("message", onRes);
+        try {
+            window.postMessage(
+                { __wdm: true, tok: ptok, probe: "site", site },
+                location.origin && location.origin !== "null" ? location.origin : "*"
+            );
+        } catch (err) {
+            finish(null);
+            return true;
+        }
+        setTimeout(() => finish(null), 8000);
+        return true;
+    }
     // youtubei probe relay: the background asks us to run its player request
     // in the page realm (inject.js), where the fetch is same-origin and
     // ad-shields can't touch it.
