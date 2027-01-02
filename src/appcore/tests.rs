@@ -3824,15 +3824,16 @@ fn local_player_rules_reach_the_browser_policy() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("media-site-rules.json");
     let mut rig = default_rig(mk_settings(dir.path()), vec![], vec![]);
-    assert!(crate::sites::load_media_site_rules(dir.path())
+    assert!(crate::sites::load_media_rule_catalog(dir.path())
         .unwrap()
+        .sites
         .is_empty());
     std::fs::write(
         &path,
         r#"{"media.Example":{"data-stream":"application/vnd.apple.mpegurl"}}"#,
     )
     .unwrap();
-    rig.core.media_site_rules = crate::sites::load_media_site_rules(dir.path()).unwrap();
+    rig.core.media_site_rules = crate::sites::load_media_rule_catalog(dir.path()).unwrap();
     let rules = rig.core.handle_command(&serde_json::json!({"cmd":"rules"}));
     assert_eq!(
         rules["media_site_rules"]["media.example"]["data-stream"],
@@ -3844,7 +3845,7 @@ fn local_player_rules_reach_the_browser_policy() {
         r#"{"media.example":{"data-source":"text/html"}}"#,
     ] {
         std::fs::write(&path, bad).unwrap();
-        assert!(crate::sites::load_media_site_rules(dir.path()).is_err());
+        assert!(crate::sites::load_media_rule_catalog(dir.path()).is_err());
     }
 }
 

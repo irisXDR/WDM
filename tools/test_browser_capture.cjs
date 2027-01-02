@@ -1276,3 +1276,282 @@ test("the floating video panel stays off on Google Meet, including embedded fram
     assert.ok((await message({ wdm: "media_list_for", sources }, frame)).list
         .some((m) => m.url === sources[0].url));
 });
+
+function injectHarness(page = "https://www.rules.invalid/watch/abc?x=1") {
+    const listeners = {};
+    const posts = [];
+    const requests = [];
+    const url = new URL(page);
+    const makeResponse = (finalUrl, text, type = "application/json") => {
+        const response = {
+            ok: true, status: 200, url: finalUrl, body: null,
+            headers: { get: (name) => /content-type/i.test(name) ? type : null },
+            clone: () => makeResponse(finalUrl, text, type),
+            text: async () => text,
+            json: async () => JSON.parse(text),
+        };
+        return response;
+    };
+    const baseFetch = async (input, init) => {
+        const finalUrl = new URL(typeof input === "string" ? input : input.url, page).href;
+        requests.push([finalUrl, init || {}]);
+        return makeResponse(finalUrl, JSON.stringify({
+            playback: {
+                low: { hls: "https://cdn.rules.invalid/low/master.m3u8" },
+                high: { hls: "https://cdn.rules.invalid/high/master.m3u8" },
+            },
+            mp4: "https://cdn.rules.invalid/video.mp4?sig=abc",
+        }));
+    };
+    const win = {
+        fetch: baseFetch,
+        addEventListener(name, cb) { listeners[name] = cb; },
+        postMessage(msg) { posts.push(msg); },
+    };
+    const document = {
+        addEventListener() {},
+        documentElement: { outerHTML: "<html></html>" },
+        cookie: "",
+    };
+    const context = vm.createContext({
+        window: win,
+        document,
+        location: {
+            href: page, origin: url.origin, hostname: url.hostname,
+            pathname: url.pathname, search: url.search,
+        },
+        fetch: baseFetch,
+        URL, URLSearchParams, TextDecoder, TextEncoder, AbortController,
+        crypto: require("node:crypto").webcrypto,
+        setTimeout, clearTimeout,
+    });
+    vm.runInContext(injectSource, context);
+    return { win, listeners, posts, requests };
+}
+
+test("declarative response rules extract JSON media URLs in the page realm", async () => {
+    const h = injectHarness();
+    const request = h.posts.find((msg) => msg.rule_config_request);
+    assert.ok(request, "injector asked for rule configuration");
+    h.listeners.message({
+        source: h.win,
+        data: {
+            __wdm: true, tok: request.tok, rule_config: true,
+            rules: {
+                responses: [{
+                    url: "^https://api\\.rules\\.invalid/player/",
+                    content_type: "application/json",
+                    max_body: 1024 * 1024,
+                    extract: [
+                        { type: "json", path: "playback.*.hls", mime: "application/vnd.apple.mpegurl", label: "HLS" },
+                        { type: "regex", pattern: "https://[^\\\"]+\\.mp4\\?sig=abc", mime: "video/mp4", label: "MP4" },
+                    ],
+                }],
+            },
+        },
+    });
+    await h.win.fetch("https://api.rules.invalid/player/config");
+    await new Promise((resolve) => setImmediate(resolve));
+    await new Promise((resolve) => setImmediate(resolve));
+    const rows = h.posts.filter((msg) => msg.kind === "media");
+    assert.deepEqual(rows.map((row) => row.url), [
+        "https://cdn.rules.invalid/low/master.m3u8",
+        "https://cdn.rules.invalid/high/master.m3u8",
+        "https://cdn.rules.invalid/video.mp4?sig=abc",
+    ]);
+    assert.deepEqual(rows.map((row) => row.label), ["HLS", "HLS", "MP4"]);
+    assert.equal(rows[0].mime, "application/vnd.apple.mpegurl");
+});
+
+test("declarative active probes use bounded browser-authenticated requests", async () => {
+    const h = injectHarness();
+    h.listeners.message({
+        source: h.win,
+        data: {
+            __wdm: true, tok: "probe-1", probe: "site", site: "rules",
+            rules: {
+                probes: [{
+                    name: "player", method: "GET",
+                    url: "https://api.rules.invalid/player{path}?page={page}",
+                    hosts: ["rules.invalid"],
+                    headers: { Accept: "application/json", Cookie: "must-not-survive" },
+                    extract: [{ type: "json", path: "playback.high.hls", mime: "application/vnd.apple.mpegurl", label: "HD" }],
+                }],
+            },
+        },
+    });
+    await new Promise((resolve) => setImmediate(resolve));
+    await new Promise((resolve) => setImmediate(resolve));
+    const reply = h.posts.find((msg) => msg.probed === "site" && msg.site === "rules");
+    assert.ok(reply, "probe reply posted");
+    assert.equal(reply.data.kind, "media_rule_probe");
+    assert.equal(reply.data.rows.length, 1);
+    assert.equal(reply.data.rows[0].url, "https://cdn.rules.invalid/high/master.m3u8");
+    assert.equal(reply.data.rows[0].mime, "application/vnd.apple.mpegurl");
+    assert.equal(reply.data.rows[0].label, "HD");
+    assert.equal(h.requests.length, 1);
+    assert.equal(h.requests[0][0], "https://api.rules.invalid/player/watch/abc?page=https%3A%2F%2Fwww.rules.invalid%2Fwatch%2Fabc%3Fx%3D1");
+    assert.equal(h.requests[0][1].credentials, "include");
+    assert.equal(h.requests[0][1].headers.Accept, "application/json");
+    assert.equal(h.requests[0][1].headers.Cookie, undefined);
+});
+
+test("metadata-only rule rows keep labels and wait for real playback before auto-capture", async () => {
+    const { chrome, context, message } = worker();
+    context.navigator = { userAgent: "WDM metadata fixture" };
+    context.updateBadge = () => {};
+    context.getRules = async () => ({
+        capture: true,
+        types: new Set(["mp4"]),
+        panel: { no_auto_player: false, types: [{ ext: "mp4", on: false, min_kb: 0 }] },
+    });
+    const sent = [];
+    context.sendToApp = (msg, cb) => { sent.push(msg); cb({ ok: true }); };
+    chrome.cookies = { getAll(_q, cb) { cb([]); } };
+    chrome.storage.local.get = (_defaults, cb) => cb({ capture: true });
+    const page = "https://www.rules.invalid/watch/abc";
+    const frame = { tab: { id: 75, url: page }, frameId: 0, documentId: "meta-doc", url: page };
+    const url = "https://cdn.rules.invalid/metadata.mp4";
+    const flush = async () => {
+        for (let i = 0; i < 5; i++) await new Promise((resolve) => setImmediate(resolve));
+    };
+
+    await message({ wdm: "sniffed", url, mime: "video/mp4", label: "Metadata MP4", metadata: true }, frame);
+    await flush();
+    assert.equal(sent.filter((msg) => msg.cmd === "add").length, 0,
+        "a URL extracted only from metadata must not download itself");
+    let rows = context.mediaSorted(75, { frameId: 0, documentId: "meta-doc" });
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].label, "Metadata MP4");
+    assert.equal(rows[0].metadataOnly, true);
+
+    await message({ wdm: "sniffed", url, mime: "video/mp4" }, frame);
+    await flush();
+    rows = context.mediaSorted(75, { frameId: 0, documentId: "meta-doc" });
+    assert.equal(rows[0].metadataOnly, false);
+    assert.equal(sent.filter((msg) => msg.cmd === "add").length, 1,
+        "the later real media request is still eligible for automatic capture");
+});
+
+test("catalog host matching preserves exact-host rules", () => {
+    const { context } = worker();
+    const exact = { exact: true, probes: [] };
+    const nested = { exact: true, probes: [] };
+    const subdomain = { probes: [] };
+    const catalog = { sites: {
+        "rules.invalid": exact,
+        "player.rules.invalid": nested,
+        "media.invalid": subdomain,
+    } };
+    assert.equal(context.mediaProgramForHost(catalog, "rules.invalid"), exact);
+    assert.equal(context.mediaProgramForHost(catalog, "www.rules.invalid"), null);
+    assert.equal(context.mediaProgramForHost(catalog, "www.player.rules.invalid"), null);
+    assert.equal(context.mediaProgramForHost(catalog, "www.media.invalid"), subdomain);
+});
+
+test("catalog active probes contribute rows on sites without a native extractor", async () => {
+    const { chrome, context, message } = worker();
+    const page = "https://www.rules.invalid/watch/abc";
+    const frame = { tab: { id: 74, url: page }, frameId: 0, documentId: "rules-doc", url: page };
+    const program = {
+        probes: [{
+            method: "GET", url: "https://api.rules.invalid/player{path}", hosts: ["rules.invalid"],
+            extract: [{ type: "json", path: "playback.high.hls", mime: "application/vnd.apple.mpegurl" }],
+        }],
+    };
+    context.getRules = async () => ({
+        mediaRuleCatalog: { sites: { "rules.invalid": program } },
+    });
+    context.updateBadge = () => {};
+    let probes = 0;
+    chrome.tabs.sendMessage = (id, msg, options, cb) => {
+        assert.equal(msg.wdm, "site_probe");
+        assert.equal(msg.site, "rules");
+        assert.deepEqual(msg.rules, program);
+        probes++;
+        cb({ data: { kind: "media_rule_probe", rows: [
+            { url: "https://cdn.rules.invalid/high/video.mp4", mime: "video/mp4", label: "Rule MP4" },
+            { url: "not-a-url", mime: "video/mp4" },
+        ] } });
+    };
+    const reply = await message({ wdm: "media_list_for", sources: [] }, frame);
+    assert.equal(probes, 1);
+    assert.equal(reply.list.length, 1);
+    assert.equal(reply.list[0].url, "https://cdn.rules.invalid/high/video.mp4");
+    assert.equal(reply.list[0].label, "Rule MP4");
+    assert.equal(reply.list[0].rule, true);
+    const again = await message({ wdm: "media_list_for", sources: [] }, frame);
+    assert.equal(probes, 1, "fresh rule rows are cached briefly");
+    assert.equal(again.list.length, 1);
+});
+
+test("catalog selectors extract bounded URLs from embedded text", () => {
+    const messages = [];
+    const listeners = {};
+    const scriptNode = {
+        textContent: '{"stream":"https://cdn.school.invalid/lesson.mp4?token=abc"}',
+    };
+    const player = { tagName: "VIDEO", baseURI: "https://www.school.invalid/path/lesson",
+        mediaKeys: null, querySelectorAll: () => [], matches: () => false,
+        getAttribute: () => null };
+    const program = {
+        selectors: [{
+            query: "script[data-player]", text: true, document: true,
+            pattern: String.raw`(https://[^"\s]+\.mp4\?token=abc)`, group: 1,
+            mime: "video/mp4", label: "Embedded MP4",
+        }],
+    };
+    const settings = { mediaRuleCatalog: { sites: { "school.invalid": program } } };
+    const chrome = {
+        runtime: { id: "wdm", sendMessage(msg) { messages.push(msg); }, onMessage: { addListener() {} } },
+        storage: { local: { get(defaults, cb) { cb({ ...defaults, rules: settings }); } },
+            onChanged: { addListener() {} } },
+    };
+    const documentObject = { addEventListener(name, cb) { listeners[name] = cb; },
+        querySelector: () => null,
+        querySelectorAll: (query) => query === "script[data-player]" ? [scriptNode] : [] };
+    vm.runInNewContext(videoSource, { chrome, document: documentObject, window: {},
+        location: { hostname: "www.school.invalid" }, URL, addEventListener() {}, setTimeout() {} });
+    listeners.mouseover({ target: player });
+    const request = messages.find((m) => m.wdm === "panel_state");
+    assert.equal(request.sources.length, 1);
+    assert.equal(request.sources[0].url, "https://cdn.school.invalid/lesson.mp4?token=abc");
+    assert.equal(request.sources[0].mime, "video/mp4");
+    assert.equal(request.sources[0].label, "Embedded MP4");
+});
+
+test("catalog selectors resolve player-local and document-scoped media attributes", () => {
+    for (const documentScope of [false, true]) {
+        const messages = [];
+        const listeners = {};
+        const node = { getAttribute: (key) => key === "data-hls" ? "/media/master.m3u8" : null };
+        const player = { tagName: "VIDEO", baseURI: "https://www.school.invalid/path/lesson",
+            mediaKeys: null, querySelectorAll: () => [],
+            matches: (query) => query === "video[data-hls]" && !documentScope,
+            getAttribute: (key) => !documentScope && key === "data-hls" ? "/media/master.m3u8" : null };
+        const program = {
+            selectors: [{
+                query: "video[data-hls]", attribute: "data-hls",
+                mime: "application/vnd.apple.mpegurl", label: "Lecture HLS",
+                document: documentScope,
+            }],
+        };
+        const settings = { mediaRuleCatalog: { sites: { "school.invalid": program } } };
+        const chrome = {
+            runtime: { id: "wdm", sendMessage(msg) { messages.push(msg); }, onMessage: { addListener() {} } },
+            storage: { local: { get(defaults, cb) { cb({ ...defaults, rules: settings }); } },
+                onChanged: { addListener() {} } },
+        };
+        const documentObject = { addEventListener(name, cb) { listeners[name] = cb; },
+            querySelector: () => null,
+            querySelectorAll: (query) => query === "video[data-hls]" && documentScope ? [node] : [] };
+        vm.runInNewContext(videoSource, { chrome, document: documentObject, window: {},
+            location: { hostname: "www.school.invalid" }, URL, addEventListener() {}, setTimeout() {} });
+        listeners.mouseover({ target: player });
+        const request = messages.find((m) => m.wdm === "panel_state");
+        assert.equal(request.sources.length, 1);
+        assert.equal(request.sources[0].url, "https://www.school.invalid/media/master.m3u8");
+        assert.equal(request.sources[0].mime, "application/vnd.apple.mpegurl");
+        assert.equal(request.sources[0].label, "Lecture HLS");
+    }
+});

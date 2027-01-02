@@ -60,7 +60,46 @@ For a player that stores a media URL in a custom HTML attribute, create `media-s
 
 Use the frame's exact hostname and a `data-*` attribute. Relative URLs resolve against the document's base URL. Supported media types include HLS, DASH, Adobe HDS, and `video/*` or `audio/*` types such as `video/mp4`.
 
-To share rules across installations, publish the same JSON over HTTPS and enter its URL under **Help &rarr; Media rule catalog**. WDM refreshes it daily and keeps the last valid catalog if a refresh fails. Local rules take precedence. Clear the URL to turn off catalog updates.
+Version-2 catalogs can describe the same player discovery declaratively instead of hardcoding a site extractor. Catalogs are limited to 256 KiB and 256 host entries. A host key also covers its subdomains (the most specific matching host wins) unless `"exact": true` is set on that host. `selectors` read bounded DOM attributes, `responses` inspect only response bodies the page's own player already fetched, and `probes` make explicit browser-session GET/POST metadata requests when WDM's media list is opened. Extraction is limited to HTTP(S) URLs from JSON paths (`*` wildcard segments are supported) or bounded regular expressions. Rules cannot contain executable code or arbitrary JavaScript; probe headers are confined to `Accept`, `Accept-Language`, `Content-Type` and `X-*`, so browser-managed `Cookie` and `Authorization` headers cannot be declared by a rule.
+
+```json
+{
+  "version": 2,
+  "sites": {
+    "media.example.org": {
+      "selectors": [
+        {"query": "video[data-hls]", "attribute": "data-hls", "mime": "application/vnd.apple.mpegurl"},
+        {"query": "script[data-player]", "text": true, "document": true,
+         "pattern": "(https://[^\"\\s]+\\.mp4)", "group": 1, "mime": "video/mp4"}
+      ],
+      "responses": [{
+        "url": "^https://api\\.media\\.example\\.org/player/",
+        "content_type": "application/json",
+        "extract": [
+          {"type": "json", "path": "playback.*.hls", "mime": "application/vnd.apple.mpegurl", "label": "HLS"}
+        ]
+      }],
+      "probes": [{
+        "method": "GET",
+        "url": "https://api.media.example.org/player{path}",
+        "hosts": ["media.example.org"],
+        "headers": {"Accept": "application/json"},
+        "extract": [{"type": "json", "path": "streams.*.url", "mime": "video/mp4"}]
+      }]
+    }
+  }
+}
+```
+
+A selector reads either `attribute` or node text (`"text": true`). Optional `pattern`/`group` apply one bounded JavaScript regular expression to that value, so embedded JSON can expose just its media URL. Probe URL and POST body templates may use `{page}`, `{host}`, `{path}`, `{query}`, `{path0}`&hellip;`{path9}` and `{query:name}`. Probe hosts are confined to the frame host or the explicit `hosts` roots. Local version-2 files are trusted because the user explicitly installed them. A remote catalog containing selectors, response extraction or probes is accepted only with a valid Ed25519 signature in the companion file formed by appending `.sig` to the catalog path (for example `catalog.json.sig`); the signature covers the exact catalog bytes. Attribute-only version-1 catalogs remain accepted unsigned for compatibility and keep their original exact-host semantics.
+
+To sign a catalog for release builds, keep the private key outside the repository and run:
+
+```sh
+WDM_RULES_SIGNING_KEY="$(cat media-rules-ed25519.pem)" WDM_RULES_PUBLIC_KEY="<64 hex chars>" python packaging/sign_media_rules.py catalog.json
+```
+
+Release binaries carry the project key configured at build time. Forks and private deployments can use their own trust root by compiling with `WDM_RULES_PUBLIC_KEY`; when it is absent WDM accepts the update key as a fallback. To share rules across installations, publish the catalog and signature over HTTPS and enter the catalog URL under **Help &rarr; Media rule catalog**. WDM refreshes it daily and keeps the last valid catalog if a refresh fails. Local rules take precedence. Clear the URL to turn off catalog updates.
 
 ## Queues, scheduler and everything else
 

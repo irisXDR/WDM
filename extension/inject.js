@@ -102,6 +102,282 @@
             }, TARGET);
         } catch (e) { /* never break the page */ }
     }
+    // Declarative catalog programs. These are not code: the schema is fixed
+    // by the app, programmatic remote catalogs are signed there, and this
+    // interpreter applies the same caps again because extension storage is
+    // not a trust boundary. Only URLs may be extracted — never arbitrary
+    // strings — so a rule cannot use the page as a data exfiltration channel.
+    const RULE_MAX_ROWS = 64;
+    const ruleState = {
+        responses: [],
+        probes: [],
+        emitted: new Set(),
+        configured: false,
+    };
+    function compileRe(pattern, flags) {
+        try { return new RegExp(pattern, flags || ""); } catch (e) { return null; }
+    }
+    function compileExtracts(list) {
+        if (!Array.isArray(list)) return [];
+        return list.slice(0, 16).map((x) => {
+            if (!x || typeof x !== "object" || typeof x.mime !== "string") return null;
+            const out = {
+                kind: x.type, mime: x.mime,
+                label: typeof x.label === "string" ? x.label.slice(0, 120) : "",
+            };
+            if (x.type === "json" && typeof x.path === "string" && x.path.length <= 256) {
+                out.path = x.path.split(".");
+                if (out.path.length > 16) return null;
+            } else if (x.type === "regex" && typeof x.pattern === "string" && x.pattern.length <= 512) {
+                out.re = compileRe(x.pattern, "g");
+                out.group = Math.min(8, Number(x.group) || 0);
+                if (!out.re) return null;
+            } else return null;
+            return out;
+        }).filter(Boolean);
+    }
+    function configureMediaRules(program) {
+        ruleState.configured = true;
+        const responses = Array.isArray(program?.responses) ? program.responses.slice(0, 16) : [];
+        const probes = Array.isArray(program?.probes) ? program.probes.slice(0, 16) : [];
+        ruleState.responses = responses.map((rule) => {
+            if (!rule || typeof rule.url !== "string" || rule.url.length > 512) return null;
+            const urlRe = compileRe(rule.url);
+            if (!urlRe) return null;
+            return {
+                urlRe,
+                typeRe: typeof rule.content_type === "string" ? compileRe(rule.content_type, "i") : null,
+                maxBody: Math.min(2 * 1024 * 1024, Math.max(256, Number(rule.max_body) || 512 * 1024)),
+                extract: compileExtracts(rule.extract),
+            };
+        }).filter((rule) => rule && rule.extract.length);
+        ruleState.probes = probes.map((rule) => {
+            if (!rule || !/^(GET|POST)$/.test(rule.method || "") || typeof rule.url !== "string"
+                || !rule.url.startsWith("https://") || rule.url.length > 1024
+                || (typeof rule.body === "string" && rule.body.length > 16 * 1024)) return null;
+            return {
+                name: typeof rule.name === "string" ? rule.name.slice(0, 80) : "",
+                method: rule.method,
+                url: rule.url,
+                hosts: Array.isArray(rule.hosts) ? rule.hosts.slice(0, 8).map(String) : [],
+                headers: rule.headers && typeof rule.headers === "object" ? rule.headers : {},
+                body: typeof rule.body === "string" ? rule.body : null,
+                maxBody: Math.min(2 * 1024 * 1024, Math.max(256, Number(rule.max_body) || 512 * 1024)),
+                extract: compileExtracts(rule.extract),
+            };
+        }).filter((rule) => rule && rule.extract.length);
+        ruleState.emitted.clear();
+    }
+    function matchingResponseRules(url, contentType) {
+        return ruleState.responses.filter((rule) => {
+            rule.urlRe.lastIndex = 0;
+            if (!rule.urlRe.test(url)) return false;
+            if (!rule.typeRe) return true;
+            rule.typeRe.lastIndex = 0;
+            return rule.typeRe.test(contentType || "");
+        });
+    }
+    async function readResponseText(response, max) {
+        try {
+            const reader = response.body && response.body.getReader ? response.body.getReader() : null;
+            if (!reader) {
+                const text = await response.text();
+                return text.length <= max ? text : null;
+            }
+            const decoder = new TextDecoder();
+            let bytes = 0, text = "";
+            try {
+                for (;;) {
+                    const part = await reader.read();
+                    if (part.done) return text + decoder.decode();
+                    bytes += part.value ? part.value.byteLength : 0;
+                    if (bytes > max) {
+                        try { await reader.cancel(); } catch (e) { /* already closed */ }
+                        return null;
+                    }
+                    if (part.value) text += decoder.decode(part.value, { stream: true });
+                }
+            } finally {
+                try { reader.releaseLock(); } catch (e) { /* already released */ }
+            }
+        } catch (e) { return null; }
+    }
+    function jsonPathValues(value, parts, depth, state) {
+        // Bound recursion nodes rather than only output rows: wildcard-heavy
+        // JSON can otherwise fan out exponentially before the row cap applies.
+        state = state || { left: 256 };
+        if (state.left <= 0) return [];
+        state.left -= 1;
+        if (depth >= parts.length) return (Array.isArray(value) ? value : [value]).slice(0, RULE_MAX_ROWS);
+        if (value == null) return [];
+        const part = parts[depth];
+        const out = [];
+        const collect = (item, nextDepth) => {
+            if (out.length >= RULE_MAX_ROWS || state.left <= 0) return;
+            for (const child of jsonPathValues(item, parts, nextDepth, state)) {
+                if (out.length < RULE_MAX_ROWS) out.push(child);
+            }
+        };
+        if (part === "*") {
+            const next = Array.isArray(value) ? value : typeof value === "object" ? Object.values(value) : [];
+            for (const item of next) collect(item, depth + 1);
+            return out;
+        }
+        if (Array.isArray(value)) {
+            if (/^\d+$/.test(part)) {
+                const item = value[Number(part)];
+                if (item !== undefined) collect(item, depth + 1);
+                return out;
+            }
+            // A bare array of objects is a convenient shorthand for applying
+            // the rest of the path to every member.
+            for (const child of value) collect(child, depth);
+            return out;
+        }
+        if (typeof value === "object" && Object.hasOwn(value, part)) {
+            collect(value[part], depth + 1);
+        }
+        return out;
+    }
+    function ruleRowsFromBody(extractors, baseUrl, text, jsonData) {
+        const rows = [];
+        const seenRows = new Set();
+        let parsed = jsonData;
+        const push = (value, x) => {
+            if (rows.length >= RULE_MAX_ROWS || typeof value !== "string" || !value.trim()) return;
+            let url;
+            try { url = new URL(value.trim(), baseUrl); } catch (e) { return; }
+            if (url.protocol !== "http:" && url.protocol !== "https:") return;
+            url.hash = "";
+            const key = url.href + "\n" + x.mime;
+            if (seenRows.has(key)) return;
+            seenRows.add(key);
+            rows.push({ url: url.href, mime: x.mime, label: x.label || "" });
+        };
+        for (const x of extractors) {
+            if (x.kind === "json") {
+                if (parsed === undefined) {
+                    try { parsed = JSON.parse(text); } catch (e) { parsed = null; }
+                }
+                if (parsed == null) continue;
+                for (const value of jsonPathValues(parsed, x.path, 0)) {
+                    if (typeof value === "string") push(value, x);
+                    else if (Array.isArray(value)) for (const item of value.slice(0, 16)) push(item, x);
+                }
+            } else if (x.kind === "regex" && typeof text === "string") {
+                x.re.lastIndex = 0;
+                let match;
+                while (rows.length < RULE_MAX_ROWS && (match = x.re.exec(text))) {
+                    push(match[x.group] || "", x);
+                    if (!x.re.global || match[0] === "") break;
+                }
+            }
+        }
+        return rows;
+    }
+    function reportRuleRows(rows, baseUrl) {
+        for (const row of rows.slice(0, RULE_MAX_ROWS)) {
+            try {
+                const key = location.href + "\n" + row.url.split("#")[0] + "\n" + row.mime;
+                if (ruleState.emitted.has(key) || ruleState.emitted.size > 256) continue;
+                ruleState.emitted.add(key);
+                window.postMessage({
+                    __wdm: true,
+                    tok: TOK,
+                    kind: "media",
+                    url: row.url,
+                    mime: row.mime || "",
+                    label: row.label || "",
+                    metadata: true,
+                    page: location.href,
+                }, TARGET);
+            } catch (e) { /* never break the page */ }
+        }
+    }
+    function inspectRuleResponse(url, contentType, text, jsonData) {
+        const rules = matchingResponseRules(url, contentType);
+        if (!rules.length || (typeof text !== "string" && jsonData === undefined)) return;
+        const rows = rules.flatMap((rule) => ruleRowsFromBody(rule.extract, url, text, jsonData));
+        reportRuleRows(rows, url);
+    }
+    function templateText(template) {
+        const query = new URLSearchParams(location.search);
+        const parts = location.pathname.split("/").filter(Boolean);
+        return String(template).replace(/\{([^{}]{1,80})\}/g, (all, name) => {
+            if (name === "page") return encodeURIComponent(location.href);
+            if (name === "host") return encodeURIComponent(location.hostname);
+            if (name === "path") return location.pathname;
+            if (name === "query") return location.search.slice(1);
+            if (/^path\d$/.test(name)) return parts[Number(name.slice(4))] || "";
+            if (name.startsWith("query:")) return encodeURIComponent(query.get(name.slice(6)) || "");
+            return "";
+        });
+    }
+    function hostWithin(host, root) {
+        host = String(host || "").toLowerCase();
+        root = String(root || "").toLowerCase();
+        return !!host && !!root && (host === root || host.endsWith("." + root));
+    }
+    function probeUrlAllowed(url, rule) {
+        const roots = [location.hostname].concat(rule.hosts);
+        return roots.some((root) => hostWithin(url.hostname, root));
+    }
+    function probeHeaders(rule) {
+        const headers = {};
+        for (const [name, value] of Object.entries(rule.headers || {}).slice(0, 8)) {
+            const lower = name.toLowerCase();
+            if (!["accept", "accept-language", "content-type"].includes(lower) && !lower.startsWith("x-")) continue;
+            if (!/^[a-z0-9-]{1,64}$/i.test(name) || typeof value !== "string" || value.length > 512) continue;
+            headers[name] = value;
+        }
+        return headers;
+    }
+    async function runMediaRuleProbe(rule) {
+        let url;
+        try { url = new URL(templateText(rule.url)); } catch (e) { return { error: "bad rule probe URL" }; }
+        if (url.protocol !== "https:" || !probeUrlAllowed(url, rule)) {
+            return { error: "rule probe host is not allowed" };
+        }
+        const controller = typeof AbortController === "function" ? new AbortController() : null;
+        const timeout = controller && setTimeout(() => controller.abort(), 6500);
+        try {
+            const init = {
+                method: rule.method,
+                credentials: "include",
+                headers: probeHeaders(rule),
+                signal: controller ? controller.signal : undefined,
+            };
+            if (rule.method === "POST" && rule.body != null) init.body = templateText(rule.body);
+            const response = await fetch(url.href, init);
+            if (!response.ok) return { error: "HTTP " + response.status };
+            const text = await readResponseText(response, rule.maxBody);
+            if (typeof text !== "string") return { error: "rule probe response is too large" };
+            return { rows: ruleRowsFromBody(rule.extract, response.url || url.href, text) };
+        } catch (e) {
+            return { error: String(e && e.message || e || "rule probe failed") };
+        } finally {
+            if (timeout) clearTimeout(timeout);
+        }
+    }
+    async function probeMediaRules() {
+        const rows = [];
+        const errors = [];
+        const results = await Promise.all(ruleState.probes.map(runMediaRuleProbe));
+        for (const [index, result] of results.entries()) {
+            const rule = ruleState.probes[index];
+            if (result.rows) rows.push(...result.rows);
+            else if (result.error) errors.push((rule.name || "rule") + ": " + result.error);
+            if (rows.length >= RULE_MAX_ROWS) break;
+        }
+        const unique = [];
+        const seenRows = new Set();
+        for (const row of rows) {
+            const key = row.url + "\n" + row.mime;
+            if (!seenRows.has(key)) { seenRows.add(key); unique.push(row); }
+        }
+        return { kind: "media_rule_probe", rows: unique.slice(0, RULE_MAX_ROWS), errors: errors.slice(0, 4) };
+    }
+
     // A YouTube player response, trimmed to what the quality list uses.
     function reportYtPlayer(d) {
         try {
@@ -148,12 +424,25 @@
     function peekResponse(u, r) {
         try {
             if (!r || !r.ok || typeof u !== "string") return;
+            const finalUrl = r.url || u;
+            const contentType = r.headers.get("content-type") || "";
             if (YT_PLAYER.test(u)) {
                 r.clone().json().then(reportYtPlayer, () => {});
-            } else if (MANIFEST_MIME.test(r.headers.get("content-type")) || MANIFEST_URL.test(r.url || u)) {
+            } else if (MANIFEST_MIME.test(contentType) || MANIFEST_URL.test(finalUrl)) {
                 const len = +(r.headers.get("content-length") || 0);
-                if (len > MAX_BODY) return;
-                readManifest(r).then((t) => reportManifest(r.url || u, t), () => {});
+                if (len <= MAX_BODY) {
+                    readManifest(r).then((t) => reportManifest(finalUrl, t), () => {});
+                }
+            }
+            const rules = matchingResponseRules(finalUrl, contentType);
+            if (rules.length) {
+                const max = Math.max(...rules.map((rule) => rule.maxBody));
+                const len = +(r.headers.get("content-length") || 0);
+                if (!len || len <= max) {
+                    readResponseText(r.clone(), max).then((text) => {
+                        if (typeof text === "string") inspectRuleResponse(finalUrl, contentType, text);
+                    }, () => {});
+                }
             }
         } catch (e) { /* never break the page */ }
     }
@@ -208,6 +497,18 @@
                                 if (!x.responseType || x.responseType === "text") reportManifest(u, x.responseText);
                                 else if (x.responseType === "arraybuffer" && x.response?.byteLength <= MAX_BODY) {
                                     reportManifest(u, new TextDecoder().decode(x.response));
+                                }
+                            }
+                            const contentType = x.getResponseHeader("content-type") || "";
+                            const rules = matchingResponseRules(u, contentType);
+                            if (rules.length) {
+                                const max = Math.max(...rules.map((rule) => rule.maxBody));
+                                if (x.responseType === "json") inspectRuleResponse(u, contentType, undefined, x.response);
+                                else if (!x.responseType || x.responseType === "text") {
+                                    const text = typeof x.responseText === "string" ? x.responseText : "";
+                                    if (text.length <= max) inspectRuleResponse(u, contentType, text);
+                                } else if (x.responseType === "arraybuffer" && x.response?.byteLength <= max) {
+                                    inspectRuleResponse(u, contentType, new TextDecoder().decode(x.response));
                                 }
                             }
                         } catch (e) { /* not ours to read */ }
@@ -457,6 +758,9 @@
     }
 
     async function probeSite(site) {
+        if (site === "rules") {
+            try { return await probeMediaRules(); } catch (e) { return { error: String(e || "rule probe failed") }; }
+        }
         if (site === "dailymotion") {
             try { return await probeDailymotion(); } catch (e) { return { error: String(e || "Dailymotion probe failed") }; }
         }
@@ -482,8 +786,15 @@
 
     window.addEventListener("message", async (e) => {
         if (e.source !== window || !e.data || e.data.__wdm !== true) return;
+        if (e.data.rule_config && e.data.tok === TOK) {
+            try { configureMediaRules(e.data.rules); } catch (err) { configureMediaRules(null); }
+            return;
+        }
         if (e.data.probe === "site" && e.data.site) {
             const site = String(e.data.site);
+            if (site === "rules" && e.data.rules) {
+                try { configureMediaRules(e.data.rules); } catch (err) { configureMediaRules(null); }
+            }
             let data = null;
             try { data = await probeSite(site); } catch (err) { data = { error: String(err || "probe failed") }; }
             try {
@@ -548,6 +859,28 @@
             );
         } catch (err) { /* page is gone */ }
     });
+
+    // Ask the isolated world for this frame's declarative media program. The
+    // reply is configuration data only; it cannot execute code in this realm.
+    // Main-world and isolated-world document-start ordering is not guaranteed
+    // on every browser, so repeat the harmless handshake briefly.
+    const requestRuleConfig = () => {
+        try {
+            window.postMessage({ __wdm: true, tok: TOK, rule_config_request: true, page: location.href }, TARGET);
+        } catch (e) { /* no isolated listener */ }
+    };
+    requestRuleConfig();
+    if (typeof setInterval === "function" && typeof clearInterval === "function") {
+        let attempts = 1;
+        const timer = setInterval(() => {
+            if (ruleState.configured || attempts >= 4) {
+                clearInterval(timer);
+                return;
+            }
+            attempts++;
+            requestRuleConfig();
+        }, 250);
+    }
 
     // MediaSource: tag the video element's blob: URL with the source MIME
     // so the panel can say "video/mp4" instead of "blob".

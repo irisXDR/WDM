@@ -75,6 +75,7 @@
 
     let stateRequest = 0;
     let siteAttributes = [];
+    let siteSelectors = [];
     // A MediaStream carries live tracks (calls, cameras), not a file URL.
     // Do not reject blob URLs or every srcObject: MediaSource can play downloads.
     const isMediaStream = (player) => typeof player?.srcObject?.getTracks === "function";
@@ -86,12 +87,16 @@
     function playerSources(player) {
         if (!player || isMediaStream(player)) return [];
         const sources = new Map();
-        const add = (value, mime) => {
+        const add = (value, mime, label) => {
             if (!value?.trim() || sources.size >= 32) return;
             try {
                 const url = new URL(value, player.baseURI);
-                if ((url.protocol === "http:" || url.protocol === "https:")
-                    && (!sources.has(url.href) || mime)) sources.set(url.href, mime || "");
+                if (url.protocol === "http:" || url.protocol === "https:") {
+                    const old = sources.get(url.href);
+                    if (!old || (mime && !old.mime)) sources.set(url.href, {
+                        mime: mime || "", label: typeof label === "string" ? label.slice(0, 120) : "",
+                    });
+                }
             } catch { /* non-URL player attribute */ }
         };
         for (const el of [player, ...player.querySelectorAll("source")]) {
@@ -100,9 +105,31 @@
                 for (const [name, mime] of siteAttributes) add(el.getAttribute(name), mime);
             }
         }
+        if (!player.mediaKeys) {
+            for (const rule of siteSelectors) {
+                let nodes = [];
+                try {
+                    if (rule.document) nodes = [...document.querySelectorAll(rule.query)].slice(0, 16);
+                    else {
+                        nodes = player.matches(rule.query) ? [player] : [];
+                        nodes.push(...[...player.querySelectorAll(rule.query)].slice(0, 16 - nodes.length));
+                    }
+                } catch { continue; }
+                for (const el of nodes) {
+                    let value = rule.text ? el.textContent : el.getAttribute(rule.attribute);
+                    if (typeof value === "string" && value.length > 512 * 1024) value = value.slice(0, 512 * 1024);
+                    if (typeof value === "string" && rule.re) {
+                        rule.re.lastIndex = 0;
+                        const match = rule.re.exec(value);
+                        value = match && match[rule.group || 0] || "";
+                    }
+                    add(typeof value === "string" ? value : "", rule.mime, rule.label);
+                }
+            }
+        }
         if (player.currentSrc) add(player.currentSrc);
         if (player.mediaKeys) sources.delete(player.currentSrc || player.src);
-        return Array.from(sources, ([url, mime]) => ({ url, mime }));
+        return Array.from(sources, ([url, data]) => ({ url, mime: data.mime, label: data.label }));
     }
 
     function refreshState(then, player = cur) {
@@ -621,14 +648,48 @@
             }
         }, true);
     }
-    // The worker caches native Options in extension storage. Only the frame's
-    // exact hostname can opt a player attribute into media discovery.
+    // The worker caches native Options in extension storage. Legacy exact
+    // attribute rules and matching v2 catalog programs opt player data into
+    // media discovery here.
+    function mediaProgramForHost(catalog, host) {
+        const sites = catalog && catalog.sites;
+        if (!sites || !host) return null;
+        host = String(host).toLowerCase();
+        let best = "";
+        for (const key of Object.keys(sites)) {
+            const root = key.toLowerCase();
+            if ((host === root || (!sites[key]?.exact && host.endsWith("." + root)))
+            && root.length > best.length) best = key;
+        }
+        return best ? sites[best] : null;
+    }
     function applySiteRules(rules) {
         const all = rules?.mediaSiteRules;
         const attributes = all && Object.hasOwn(all, location.hostname) ? all[location.hostname] : {};
         const next = Object.entries(attributes);
-        if (JSON.stringify(next) === JSON.stringify(siteAttributes)) return;
+        const program = mediaProgramForHost(rules?.mediaRuleCatalog, location.hostname);
+        if (program?.attributes) {
+            const declared = Object.entries(program.attributes).slice(0, 16);
+            const seen = new Set(next.map(([name]) => name));
+            next.push(...declared.filter(([name]) => !seen.has(name)));
+        }
+        const selectors = Array.isArray(program?.selectors) ? program.selectors.slice(0, 16).map((rule) => {
+            if (!rule || typeof rule.query !== "string" || rule.query.length > 256
+                || typeof rule.mime !== "string" || rule.mime.length > 120) return null;
+            const text = rule.text === true;
+            if ((!text && !rule.attribute) || (text && rule.attribute)) return null;
+            if (!text && rule.attribute.length > 80) return null;
+            if (rule.pattern != null && (typeof rule.pattern !== "string" || rule.pattern.length > 512)) return null;
+            const out = { ...rule, group: Math.min(8, Number(rule.group) || 0) };
+            if (typeof rule.pattern === "string" && rule.pattern) {
+                try { out.re = new RegExp(rule.pattern); } catch { return null; }
+            }
+            return out;
+        }).filter(Boolean) : [];
+        if (JSON.stringify(next) === JSON.stringify(siteAttributes)
+            && JSON.stringify(selectors) === JSON.stringify(siteSelectors)) return;
         siteAttributes = next;
+        siteSelectors = selectors;
         const player = cur || document.querySelector("video:hover,audio:hover");
         if (player) surface(player); else scan();
     }

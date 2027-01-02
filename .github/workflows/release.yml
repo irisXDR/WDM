@@ -34,6 +34,11 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
+  # Public half of the update/catalog Ed25519 trust root. It is embedded in
+  # release binaries on every OS so signed programmatic media rules verify
+  # identically everywhere.
+  WDM_UPDATE_PUBLIC_KEY: ${{ vars.WDM_UPDATE_PUBLIC_KEY }}
+  WDM_RULES_PUBLIC_KEY: ${{ vars.WDM_RULES_PUBLIC_KEY }}
 
 jobs:
   validate:

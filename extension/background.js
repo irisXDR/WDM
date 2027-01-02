@@ -52,6 +52,7 @@ const altBypass = new Map();   // url -> t
 const tabBorn = new Map();     // tabId -> {url,t}  (recent tabs, for cleanup)
 let rulesCache = null;         // {types:Set, excluded:[], minKb, capture, ver, at}
 let rulesAt = 0;
+let rulesStoredJson = "";      // avoid rewriting an unchanged rule catalog every TTL
 
 const i18n = (k, fb) => {
     try { return chrome.i18n.getMessage(k) || fb; } catch (e) { return fb; }
@@ -176,17 +177,24 @@ async function getRules() {
             panel: r.panel || null,
             menus: r.menus || null,
             mediaSiteRules: r.media_site_rules || {},
+            mediaRuleCatalog: r.media_rule_catalog || null,
             ver: r.version || "",
             at: Date.now(),
         };
         rulesAt = Date.now();
-        chrome.storage.local.set({ rules: {
+        const storedRules = {
             types: [...rulesCache.types], excluded: rulesCache.excluded,
             excludedUrls: rulesCache.excludedUrls,
-            minKb: rulesCache.minKb, capture: rulesCache.capture, at: rulesAt,
+            minKb: rulesCache.minKb, capture: rulesCache.capture,
             keys: rulesCache.keys, panel: rulesCache.panel, menus: rulesCache.menus,
             mediaSiteRules: rulesCache.mediaSiteRules,
-        }});
+            mediaRuleCatalog: rulesCache.mediaRuleCatalog,
+        };
+        const storedJson = JSON.stringify(storedRules);
+        if (storedJson !== rulesStoredJson) {
+            rulesStoredJson = storedJson;
+            chrome.storage.local.set({ rules: storedRules });
+        }
         applyMenuVisibility();
         lastHostOk = true;
         updateBadge();
@@ -204,6 +212,7 @@ async function getRules() {
                 keys: s.rules.keys || null, panel: s.rules.panel || null,
                 menus: s.rules.menus || null,
                 mediaSiteRules: s.rules.mediaSiteRules || {},
+                mediaRuleCatalog: s.rules.mediaRuleCatalog || null,
                 at: s.rules.at || 0,
             };
             rulesAt = rulesCache.at;
@@ -220,6 +229,23 @@ async function getRules() {
 }
 function hostOf(u) {
     try { return new URL(u).hostname.toLowerCase(); } catch (e) { return ""; }
+}
+// The catalog keys are root hostnames. The most specific matching key wins;
+// it may describe a page host itself or a parent embedding/player host.
+function mediaProgramForHost(catalog, host) {
+    const sites = catalog && catalog.sites;
+    if (!sites || !host) return null;
+    host = String(host).toLowerCase();
+    let best = "";
+    for (const key of Object.keys(sites)) {
+        const root = key.toLowerCase();
+        if ((host === root || (!sites[key]?.exact && host.endsWith("." + root)))
+            && root.length > best.length) best = key;
+    }
+    return best ? sites[best] : null;
+}
+function programHasProbes(program) {
+    return !!(program && Array.isArray(program.probes) && program.probes.length);
 }
 function extOf(u) {
     try {
@@ -1004,8 +1030,9 @@ function noteMedia(tabId, entry) {
             existing.label = describeMedia(entry.url, entry.mime);
             updated = true;
         }
-        if (!entry.playerSource && existing.declaredOnly) {
+        if (!entry.playerSource && !entry.metadataOnly && (existing.declaredOnly || existing.metadataOnly)) {
             existing.declaredOnly = false;
+            existing.metadataOnly = false;
             autoCaptureFromPlayer(tabId, entry);
             updated = true;
         }
@@ -1020,7 +1047,7 @@ function noteMedia(tabId, entry) {
         return;
     }
     entry.declaredOnly = !!entry.playerSource;
-    if (!entry.playerSource) autoCaptureFromPlayer(tabId, entry);
+    if (!entry.playerSource && !entry.metadataOnly) autoCaptureFromPlayer(tabId, entry);
     pokePanel(tabId);
     // Same stream re-sniffed under a different request URL (range
     // params, fetch vs webRequest path): one row per shown label+kind.
@@ -1627,6 +1654,7 @@ function notePlayerSources(sender, sources) {
         if (typeof s?.url !== "string" || !/^https?:\/\//i.test(s.url)) continue;
         playerUrls.add(wholeFileUrl(s.url));
         noteMedia(sender.tab.id, { url: s.url, mime: typeof s.mime === "string" ? s.mime : "",
+            label: typeof s.label === "string" && s.label.length <= 120 ? s.label : undefined,
             filename: fileNameFromUrl(s.url), tabId: sender.tab.id, frameId: sender.frameId,
             documentId: sender.documentId, referer: panelPage(sender), playerSource: true, t: Date.now() });
     }
@@ -1862,14 +1890,37 @@ const SITE_RE = /(^|\.)(vimeo\.com|dailymotion\.com|dai\.ly|facebook\.com|fb\.wa
 const PAGE_HTML_RE = /(^|\.)(facebook\.com|fb\.watch|workplace\.com|instagram\.com|vk\.com|vk\.ru|vkvideo\.ru|ok\.ru|x\.com|twitter\.com|reddit\.com|redditmedia\.com|tiktok\.com|tiktokv\.com|rumble\.com|tumblr\.com|bilibili\.com)$/i;
 const PINTEREST_RE = /(^|\.)pinterest\.[a-z0-9.-]+$/i;
 const SITE_CACHE = new Map(); // page url -> {at, rows}
-function siteProbe(tabId, frame, site, cb) {
+function siteProbe(tabId, frame, site, cb, program) {
     if (!tabId) return cb(null);
     try {
-        chrome.tabs.sendMessage(tabId, { wdm: "site_probe", site }, { frameId: frame?.frameId || 0 }, (r) => {
+        chrome.tabs.sendMessage(tabId, { wdm: "site_probe", site, rules: program || undefined }, { frameId: frame?.frameId || 0 }, (r) => {
             if (chrome.runtime.lastError) return cb(null);
             cb(r && r.data);
         });
     } catch (e) { cb(null); }
+}
+const RULE_CACHE = new Map(); // frame url -> {at, rows}; active catalog probes
+function ruleMedia(tabId, tabUrl, frame, program, cb) {
+    if (!tabId || !programHasProbes(program)) return cb([]);
+    const key = (frame?.frameId || 0) + ":" + tabUrl;
+    const hit = RULE_CACHE.get(key);
+    if (hit && Date.now() - hit.at < (hit.rows.length ? 60000 : 15000)) return cb(hit.rows);
+    siteProbe(tabId, frame, "rules", (data) => {
+        const rows = [];
+        for (const x of (data && data.kind === "media_rule_probe" && Array.isArray(data.rows) ? data.rows : []).slice(0, 64)) {
+            if (!x || typeof x.url !== "string" || !/^https?:\/\//i.test(x.url) || x.url.length > 4096) continue;
+            rows.push({
+                url: x.url,
+                mime: typeof x.mime === "string" ? x.mime.slice(0, 120) : "",
+                label: typeof x.label === "string" && x.label ? x.label.slice(0, 120) : undefined,
+                referer: tabUrl,
+                rule: true,
+            });
+        }
+        RULE_CACHE.set(key, { at: Date.now(), rows });
+        if (RULE_CACHE.size > 200) RULE_CACHE.delete(RULE_CACHE.keys().next().value);
+        cb(rows);
+    }, program);
 }
 function siteMedia(tabId, tabUrl, cb, frame) {
     let host = "";
@@ -1943,20 +1994,39 @@ function bestMediaListRaw(tabId, tabUrl, cb, frame) {
     const scoped = (row) => ({ ...row, tabId, frameId: frame?.frameId, documentId: frame?.documentId, referer: tabUrl });
     const sniffed = () => mediaSorted(tabId, frame).map((row) => frame && /^https?:\/\//i.test(tabUrl)
         ? { ...row, referer: tabUrl } : row);
-    if (!ytVideoId(tabUrl)) {
-        return siteMedia(tabId, tabUrl, (rows) => {
-            expandLadders(rows.map(scoped).concat(sniffed().filter((m) => !rows.some((r) => r.url === m.url))), cb);
-        }, frame);
-    }
-    ytFormats(tabUrl, tabId, frame, (yt) => {
-        if (!yt?.length) return expandLadders(sniffed(), cb);
-        if (yt.some(isManifest)) return expandLadders(yt.map(scoped), cb);
-        if (ytPlayback(yt) < 3) {
-            const manifests = sniffed().filter(isManifest);
-            if (manifests.length) return expandLadders(yt.map(scoped).concat(manifests), cb);
-        }
-        cb(yt.slice().sort((a, b) => mediaRank(b) - mediaRank(a)));
-    });
+    const begin = (rules) => {
+        const program = mediaProgramForHost(rules && rules.mediaRuleCatalog, hostOf(tabUrl));
+        ruleMedia(tabId, tabUrl, frame, program, (ruleRows) => {
+            const merged = (rows) => {
+                const out = rows.slice();
+                for (const row of ruleRows) {
+                    if (!out.some((x) => x.url === row.url)) out.push(row);
+                }
+                return out;
+            };
+            if (!ytVideoId(tabUrl)) {
+                return siteMedia(tabId, tabUrl, (rows) => {
+                    const siteRows = merged(rows);
+                    expandLadders(siteRows.map(scoped).concat(
+                        sniffed().filter((m) => !siteRows.some((r) => r.url === m.url))), cb);
+                }, frame);
+            }
+            ytFormats(tabUrl, tabId, frame, (yt) => {
+                if (!yt?.length) {
+                    const base = merged([]).map(scoped);
+                    return expandLadders(base.concat(sniffed().filter((m) => !base.some((r) => r.url === m.url))), cb);
+                }
+                const ytRows = merged(yt);
+                if (ytRows.some(isManifest)) return expandLadders(ytRows.map(scoped), cb);
+                if (ytPlayback(ytRows) < 3) {
+                    const manifests = sniffed().filter(isManifest);
+                    if (manifests.length) return expandLadders(ytRows.map(scoped).concat(manifests), cb);
+                }
+                cb(ytRows.slice().sort((a, b) => mediaRank(b) - mediaRank(a)));
+            });
+        });
+    };
+    getRules().then(begin, () => begin(null));
 }
 
 // The toolbar spans the tab. A frame may already have navigated since
@@ -1970,8 +2040,10 @@ async function tabMediaList(tab) {
         });
     } catch (e) { /* restricted pages can still have sniffed media */ }
     if (!frames?.length) return listFor(tab.url);
+    const rules = await getRules().catch(() => null);
     const candidates = frames.filter((f) => f.frameId === 0 || ytVideoId(f.result)
-        || mediaSorted(tab.id, f).length);
+        || mediaSorted(tab.id, f).length
+        || !!mediaProgramForHost(rules && rules.mediaRuleCatalog, hostOf(f.result || "")));
     const lists = await Promise.all(candidates.map(async (f) => {
         const rows = await listFor(f.result, f);
         return rows.map((m) => ({ ...m, frameId: f.frameId, documentId: f.documentId }));
@@ -2444,7 +2516,8 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
                 const off = disabledTabs.has(t.id);
                 const excluded = hostListed(host, p.exceptions) || hostListed(hostOf(t.url || ""), p.exceptions);
                 const list = mediaSorted(t.id, playerFrame).filter((m) => panelAllows(m, r));
-                const reads = !!ytVideoId(page) || SITE_RE.test(host) || PINTEREST_RE.test(host);
+                const reads = !!ytVideoId(page) || SITE_RE.test(host) || PINTEREST_RE.test(host)
+                    || !!mediaProgramForHost(r && r.mediaRuleCatalog, host);
                 if (off || excluded) { reply({ show: false }); return; }
                 expandLadders(list, (rows, blocked) => {
                     const allowed = rows.filter((m) => panelAllows(m, r));
@@ -2606,6 +2679,8 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
                     frameId: sender.frameId, documentId: sender.documentId,
                     filename: fileNameFromUrl(msg.url),
                     mime: msg.mime || "",
+                    label: typeof msg.label === "string" && msg.label.length <= 120 ? msg.label : undefined,
+                    metadataOnly: msg.metadata === true,
                     t: Date.now(),
                 });
             }

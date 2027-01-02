@@ -73,7 +73,7 @@ struct PendingRename {
 
 pub struct AppCore {
     pub settings: Settings,
-    media_site_rules: crate::sites::MediaSiteRules,
+    media_site_rules: crate::sites::MediaRuleCatalog,
     media_catalog: media_catalog::Catalog,
     /// Download list. Read freely, but **structural** changes (push,
     /// remove, retain, reorder, in-place url edits) must go through AppCore
@@ -343,7 +343,7 @@ impl AppCore {
             platform,
             Box::new(FsPersist),
         );
-        match crate::sites::load_media_site_rules(&store::data_dir()) {
+        match crate::sites::load_media_rule_catalog(&store::data_dir()) {
             Ok(rules) => core.media_site_rules = rules,
             Err(e) => eprintln!("media-site-rules.json: {e}"),
         }

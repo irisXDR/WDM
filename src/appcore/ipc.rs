@@ -650,6 +650,7 @@ impl AppCore {
                     "panel": st.browser.panel,
                     "menus": st.browser.menus,
                     "media_site_rules": self.effective_media_site_rules(),
+                    "media_rule_catalog": self.effective_media_rule_catalog(),
                     "version": env!("CARGO_PKG_VERSION"),
                 })
             }

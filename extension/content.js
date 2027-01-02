@@ -228,13 +228,51 @@ document.addEventListener("click", (e) => {
 // or observe a legit message first (a page reads postMessage, so this is a
 // bar, not proof).
 let wdmTok = null;
+let injectTok = null;
+function mediaProgramForHost(catalog, host) {
+    const sites = catalog && catalog.sites;
+    if (!sites || !host) return null;
+    host = String(host).toLowerCase();
+    let best = "";
+    for (const key of Object.keys(sites)) {
+        const root = key.toLowerCase();
+        if ((host === root || (!sites[key]?.exact && host.endsWith("." + root)))
+            && root.length > best.length) best = key;
+    }
+    return best ? sites[best] : null;
+}
+function sendMediaRuleConfig(tok) {
+    if (!tok) return;
+    try {
+        chrome.storage.local.get({ rules: null }, (s) => {
+            if (chrome.runtime.lastError) return;
+            const program = mediaProgramForHost(s.rules && s.rules.mediaRuleCatalog, location.hostname);
+            try {
+                window.postMessage({ __wdm: true, tok, rule_config: true, rules: program || null },
+                    location.origin && location.origin !== "null" ? location.origin : "*");
+            } catch (err) { /* frame is gone */ }
+        });
+    } catch (err) { /* worker waking */ }
+}
+try {
+    chrome.storage.onChanged.addListener((changes, area) => {
+        if (area === "local" && changes.rules && injectTok) sendMediaRuleConfig(injectTok);
+    });
+} catch (err) { /* no runtime */ }
 window.addEventListener("message", (e) => {
     if (e.source !== window || !e.data || e.data.__wdm !== true) return;
+    if (e.data.rule_config_request) {
+        injectTok = e.data.tok || null;
+        sendMediaRuleConfig(injectTok);
+        return;
+    }
     if (!e.data.url || !/^https?:/i.test(e.data.url)) return;
     if (wdmTok === null) wdmTok = e.data.tok;
     if (e.data.tok !== wdmTok) return;
     const kind = e.data.kind || "media";
     const m = { wdm: "sniffed", url: e.data.url, mime: e.data.mime || "", kind };
+    if (typeof e.data.label === "string" && e.data.label.length <= 120) m.label = e.data.label;
+    if (e.data.metadata === true) m.metadata = true;
     // A master playlist / MPD body, or YouTube's player response, as the
     // page's player got it.
     if (kind === "manifest" && typeof e.data.body === "string") m.body = e.data.body.slice(0, 2 << 20);
@@ -303,7 +341,7 @@ chrome.runtime.onMessage.addListener((msg, _s, reply) => {
         window.addEventListener("message", onRes);
         try {
             window.postMessage(
-                { __wdm: true, tok: ptok, probe: "site", site },
+                { __wdm: true, tok: ptok, probe: "site", site, rules: msg.rules || undefined },
                 location.origin && location.origin !== "null" ? location.origin : "*"
             );
         } catch (err) {

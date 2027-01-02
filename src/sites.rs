@@ -35,70 +35,491 @@
 use serde_json::Value;
 
 /// Exact frame hostname -> player data attribute -> media MIME type.
+/// This flattened shape is the browser extension's compatibility surface;
+/// the richer declarative catalog below is validated into the same low-risk
+/// attribute map plus carefully bounded selectors/response/probe programs.
 pub(crate) type MediaSiteRules =
     std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>;
-pub(crate) const MEDIA_RULE_LIMIT: u64 = 65_536;
+pub(crate) const MEDIA_RULE_LIMIT: u64 = 256 * 1024;
+const MEDIA_RULE_SITES: usize = 256;
+pub(crate) const MEDIA_RULE_ITEMS: usize = 16;
+const MEDIA_RULE_EXTRACTS: usize = 16;
+const MEDIA_RULE_MAX_BODY: u32 = 2 * 1024 * 1024;
+const MEDIA_RULE_DEFAULT_BODY: u32 = 512 * 1024;
 
-pub(crate) fn load_media_site_rules(dir: &std::path::Path) -> Result<MediaSiteRules, String> {
+fn default_media_rule_body() -> u32 {
+    MEDIA_RULE_DEFAULT_BODY
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
+fn is_default_media_rule_body(value: &u32) -> bool {
+    *value == MEDIA_RULE_DEFAULT_BODY
+}
+
+fn is_empty_string(value: &str) -> bool {
+    value.is_empty()
+}
+
+/// Version-2 declarative rules for one frame hostname. They are data, never
+/// executable code: the browser validates and interprets them with fixed
+/// semantics. Remote catalogs containing these programs must be signed.
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct MediaRuleCatalog {
+    /// Present in v2 JSON. Legacy host->attribute maps are upgraded to this
+    /// version for cache round-trips; their `exact` flags preserve v1 scope.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<u32>,
+    #[serde(default)]
+    pub sites: std::collections::BTreeMap<String, MediaSiteProgram>,
+}
+
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct MediaSiteProgram {
+    /// Version-2 host keys normally cover subdomains. Legacy version-1 rules
+    /// were exact-host rules, and `exact` preserves that behavior; a v2 rule
+    /// can opt into it deliberately.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub exact: bool,
+    /// Compatibility form of `selectors`: exact data-attribute -> MIME.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub attributes: std::collections::BTreeMap<String, String>,
+    /// DOM nodes to inspect when a player surface is evaluated.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub selectors: Vec<MediaSelectorRule>,
+    /// Response bodies the main-world sniffer may inspect when the page's
+    /// own player has already fetched them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub responses: Vec<MediaResponseRule>,
+    /// Explicit browser-authenticated metadata requests, run only when the
+    /// user opens WDM's media list for a matching page.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub probes: Vec<MediaProbeRule>,
+}
+
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct MediaSelectorRule {
+    /// CSS selector. It is first tried on the player itself and its
+    /// descendants; `document: true` intentionally widens it to the frame.
+    pub query: String,
+    /// Attribute to read. Empty when `text` is set.
+    #[serde(default, skip_serializing_if = "is_empty_string")]
+    pub attribute: String,
+    /// Read the node's text instead of an attribute (for embedded JSON or
+    /// a bare media URL in a script/template element).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub text: bool,
+    /// Optional JavaScript regex applied to the attribute/text. The selected
+    /// capture group (or the whole match) must be the media URL.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pattern: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<u32>,
+    pub mime: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub document: bool,
+}
+
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct MediaResponseRule {
+    /// JavaScript regex matched against the final response URL.
+    pub url: String,
+    /// Optional JavaScript regex matched against Content-Type.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub content_type: Option<String>,
+    #[serde(default = "default_media_rule_body", skip_serializing_if = "is_default_media_rule_body")]
+    pub max_body: u32,
+    pub extract: Vec<MediaExtractRule>,
+}
+
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct MediaProbeRule {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// GET or POST. POST exists for JSON/GraphQL-style player APIs; other
+    /// methods are deliberately outside the declarative rule language.
+    pub method: String,
+    /// Absolute HTTPS URL template. Supported placeholders are {page},
+    /// {host}, {path}, {query}, {path0}..{path9} and {query:name}.
+    pub url: String,
+    /// Additional host roots this probe may contact. Without them the probe
+    /// is confined to the frame hostname and its subdomains.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hosts: Vec<String>,
+    /// A small allowlisted set of request headers (Accept, Content-Type and
+    /// X-* only). Credentials come from the browser session, never from the
+    /// rule file.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub headers: std::collections::BTreeMap<String, String>,
+    /// Optional POST body template using the same placeholders as `url`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub body: Option<String>,
+    #[serde(default = "default_media_rule_body", skip_serializing_if = "is_default_media_rule_body")]
+    pub max_body: u32,
+    pub extract: Vec<MediaExtractRule>,
+}
+
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct MediaExtractRule {
+    /// "json" (dot path, with `*` wildcard segments) or "regex".
+    #[serde(rename = "type")]
+    pub kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pattern: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<u32>,
+    pub mime: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+}
+
+impl MediaRuleCatalog {
+    pub(crate) fn len(&self) -> usize {
+        self.sites.len()
+    }
+
+    /// True when this catalog contains more than passive exact data-attribute
+    /// declarations. Remote catalogs with any of these programs need a valid
+    /// Ed25519 catalog signature.
+    pub(crate) fn has_programs(&self) -> bool {
+        self.sites.values().any(|site| {
+            !site.selectors.is_empty() || !site.responses.is_empty() || !site.probes.is_empty()
+        })
+    }
+
+    /// The extension's original exact-attribute rule surface.
+    pub(crate) fn attribute_rules(&self) -> MediaSiteRules {
+        let mut out = MediaSiteRules::new();
+        for (host, site) in &self.sites {
+            if !site.attributes.is_empty() {
+                out.insert(host.clone(), site.attributes.clone());
+            }
+        }
+        out
+    }
+}
+
+pub(crate) fn load_media_rule_catalog(dir: &std::path::Path) -> Result<MediaRuleCatalog, String> {
     use std::io::Read;
     let path = dir.join("media-site-rules.json");
     let file = match std::fs::File::open(&path) {
         Ok(f) => f,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(MediaSiteRules::new()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(MediaRuleCatalog::default()),
         Err(e) => return Err(e.to_string()),
     };
     let mut bytes = Vec::new();
     file.take(MEDIA_RULE_LIMIT + 1)
         .read_to_end(&mut bytes)
         .map_err(|e| e.to_string())?;
-    parse_media_site_rules(&bytes)
+    parse_media_rule_catalog(&bytes)
 }
 
-pub(crate) fn parse_media_site_rules(bytes: &[u8]) -> Result<MediaSiteRules, String> {
+pub(crate) fn parse_media_rule_catalog(bytes: &[u8]) -> Result<MediaRuleCatalog, String> {
     if bytes.len() as u64 > MEDIA_RULE_LIMIT {
-        return Err("Rule file exceeds 64 KiB".into());
+        return Err("Rule file exceeds 256 KiB".into());
     }
-    let raw: MediaSiteRules = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
-    validate_media_site_rules(raw)
+    let value: Value = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
+    validate_media_rule_catalog(media_rule_catalog_from_value(value)?)
 }
 
-pub(crate) fn validate_media_site_rules(raw: MediaSiteRules) -> Result<MediaSiteRules, String> {
-    let mut rules = MediaSiteRules::new();
-    for (host, attributes) in raw {
-        let host = url::Host::parse(&host)
-            .map_err(|_| format!("Invalid rule hostname: {host}"))?
-            .to_string();
-        for (attr, media_type) in attributes {
-            let mime = media_type.to_ascii_lowercase();
-            let name_ok = attr.len() > 5
-                && attr.len() <= 80
-                && attr.starts_with("data-")
-                && attr
-                    .bytes()
-                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-');
-            let mime_ok = matches!(
-                mime.as_str(),
-                "application/vnd.apple.mpegurl"
-                    | "application/x-mpegurl"
-                    | "application/dash+xml"
-                    | "application/f4m+xml"
-                    | "application/vnd.adobe.f4m+xml"
-            ) || mime.split_once('/').is_some_and(|(kind, sub)| {
-                matches!(kind, "video" | "audio")
-                    && !sub.is_empty()
-                    && sub
+pub(crate) fn media_rule_catalog_from_value(value: Value) -> Result<MediaRuleCatalog, String> {
+    let is_v2 = value.get("version").is_some() || value.get("sites").is_some();
+    if is_v2 {
+        if value.get("version") != Some(&Value::from(2)) {
+            return Err("Media rule catalog version must be 2.".into());
+        }
+        return serde_json::from_value::<MediaRuleCatalog>(value).map_err(|e| e.to_string());
+    }
+    // Version 1 was the bare host -> data attribute -> MIME object. Keep
+    // accepting it unchanged and represent it inside the v2 structure. It is
+    // stamped as v2 here so the serialized cache round-trips; `exact` keeps
+    // the original host semantics.
+    let legacy = serde_json::from_value::<MediaSiteRules>(value).map_err(|e| e.to_string())?;
+    let mut catalog = MediaRuleCatalog {
+        version: Some(2),
+        ..MediaRuleCatalog::default()
+    };
+    for (host, attributes) in legacy {
+        let site = catalog.sites.entry(host).or_default();
+        site.exact = true;
+        site.attributes = attributes;
+    }
+    Ok(catalog)
+}
+
+fn valid_rule_host(host: &str) -> Option<String> {
+    if host.len() > 253 || host.contains('*') {
+        return None;
+    }
+    let parsed = url::Host::parse(host).ok()?.to_string();
+    (!parsed.is_empty() && !parsed.contains('*')).then_some(parsed)
+}
+
+fn valid_media_mime(mime: &str) -> bool {
+    let mime = mime.to_ascii_lowercase();
+    matches!(
+        mime.as_str(),
+        "application/vnd.apple.mpegurl"
+            | "application/x-mpegurl"
+            | "application/dash+xml"
+            | "application/f4m+xml"
+            | "application/vnd.adobe.f4m+xml"
+    ) || mime.split_once('/').is_some_and(|(kind, sub)| {
+        matches!(kind, "video" | "audio")
+            && !sub.is_empty()
+            && sub
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || b".+-".contains(&c))
+    })
+}
+
+fn valid_attribute(attr: &str) -> bool {
+    attr.len() > 1
+        && attr.len() <= 80
+        && attr
+            .bytes()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, b'-' | b'_' | b':'))
+}
+
+fn valid_legacy_attribute(attr: &str) -> bool {
+    valid_attribute(attr) && attr.len() > 5 && attr.starts_with("data-")
+}
+
+fn valid_label(label: &str) -> bool {
+    !label.is_empty()
+        && label.len() <= 80
+        && label.chars().all(|c| !c.is_control())
+}
+
+fn valid_rule_regex(pattern: &str) -> bool {
+    !pattern.is_empty()
+        && pattern.len() <= 512
+        && pattern.chars().all(|c| !c.is_control())
+}
+
+fn valid_json_path(path: &str) -> bool {
+    let parts: Vec<&str> = path.split('.').collect();
+    !parts.is_empty()
+        && parts.len() <= 16
+        && path.len() <= 256
+        && parts.iter().all(|part| {
+            *part == "*"
+                || (!part.is_empty()
+                    && part.len() <= 64
+                    && part
                         .bytes()
-                        .all(|c| c.is_ascii_alphanumeric() || b".+-".contains(&c))
-            });
-            if !name_ok || !mime_ok || host.contains('*') {
-                return Err(format!(
-                    "Invalid media rule for {host}: {attr} / {media_type}"
-                ));
+                        .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-')))
+        })
+}
+
+fn valid_template(template: &str, max: usize) -> bool {
+    if template.is_empty() || template.len() > max || template.chars().any(|c| c.is_control()) {
+        return false;
+    }
+    let bytes = template.as_bytes();
+    let mut at = 0;
+    while at < bytes.len() {
+        match bytes[at] {
+            b'{' => {
+                let Some(end) = template[at + 1..].find('}').map(|i| at + 1 + i) else {
+                    return false;
+                };
+                let name = &template[at + 1..end];
+                let path_part = name
+                    .strip_prefix("path")
+                    .filter(|rest| !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit()))
+                    .is_some_and(|n| n.len() == 1);
+                let query_name = name
+                    .strip_prefix("query:")
+                    .is_some_and(|n| {
+                        !n.is_empty()
+                            && n.len() <= 64
+                            && n.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-' | b'[' | b']'))
+                    });
+                if !matches!(name, "page" | "host" | "path" | "query") && !path_part && !query_name {
+                    return false;
+                }
+                at = end + 1;
             }
-            rules.entry(host.clone()).or_default().insert(attr, mime);
+            b'}' => return false,
+            _ => at += 1,
         }
     }
-    Ok(rules)
+    true
+}
+
+fn valid_probe_header(name: &str, value: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    (matches!(lower.as_str(), "accept" | "accept-language" | "content-type")
+        || lower.starts_with("x-"))
+        && name.len() <= 64
+        && name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')
+        && value.len() <= 512
+        && value.chars().all(|c| !c.is_control())
+}
+
+fn validate_extract(rule: &MediaExtractRule) -> Result<(), String> {
+    if !valid_media_mime(&rule.mime) {
+        return Err(format!("Invalid media extraction MIME: {}", rule.mime));
+    }
+    if let Some(label) = &rule.label {
+        if !valid_label(label) {
+            return Err("Invalid media extraction label.".into());
+        }
+    }
+    match rule.kind.as_str() {
+        "json" => {
+            let path = rule.path.as_deref().unwrap_or_default();
+            if !valid_json_path(path) || rule.pattern.is_some() || rule.group.is_some() {
+                return Err("Invalid JSON media extraction rule.".into());
+            }
+        }
+        "regex" => {
+            let pattern = rule.pattern.as_deref().unwrap_or_default();
+            if !valid_rule_regex(pattern)
+                || rule.path.is_some()
+                || rule.group.is_some_and(|group| group > 8)
+            {
+                return Err("Invalid regex media extraction rule.".into());
+            }
+        }
+        _ => return Err(format!("Unknown media extraction type: {}", rule.kind)),
+    }
+    Ok(())
+}
+
+fn validate_extracts(extract: &[MediaExtractRule]) -> Result<(), String> {
+    if extract.is_empty() || extract.len() > MEDIA_RULE_EXTRACTS {
+        return Err("A media rule needs between 1 and 16 extraction entries.".into());
+    }
+    for rule in extract {
+        validate_extract(rule)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn validate_media_rule_catalog(raw: MediaRuleCatalog) -> Result<MediaRuleCatalog, String> {
+    if raw.sites.len() > MEDIA_RULE_SITES {
+        return Err("The media rule catalog contains too many sites.".into());
+    }
+    let mut catalog = MediaRuleCatalog {
+        version: raw.version,
+        ..MediaRuleCatalog::default()
+    };
+    for (host, site) in raw.sites {
+        let exact = site.exact;
+        let host = valid_rule_host(&host)
+            .ok_or_else(|| format!("Invalid rule hostname: {host}"))?;
+        if site.attributes.len() > MEDIA_RULE_ITEMS
+            || site.selectors.len() > MEDIA_RULE_ITEMS
+            || site.responses.len() > MEDIA_RULE_ITEMS
+            || site.probes.len() > MEDIA_RULE_ITEMS
+        {
+            return Err(format!("Too many media rules for {host}."));
+        }
+        let mut clean = MediaSiteProgram::default();
+        for (attr, mime) in site.attributes {
+            let mime = mime.to_ascii_lowercase();
+            if !valid_legacy_attribute(&attr) || !valid_media_mime(&mime) {
+                return Err(format!("Invalid media rule for {host}: {attr} / {mime}"));
+            }
+            clean.attributes.insert(attr, mime);
+        }
+        for rule in site.selectors {
+            let mime = rule.mime.to_ascii_lowercase();
+            let source_ok = if rule.text {
+                rule.attribute.is_empty()
+            } else {
+                valid_attribute(&rule.attribute)
+            };
+            let pattern_ok = match (&rule.pattern, rule.group) {
+                (None, None) => true,
+                (Some(pattern), group) => {
+                    valid_rule_regex(pattern) && group.map_or(true, |group| group <= 8)
+                }
+                (None, Some(_)) => false,
+            };
+            if rule.query.len() > 256
+                || rule.query.trim().is_empty()
+                || rule.query.chars().any(|c| c.is_control())
+                || !source_ok
+                || !pattern_ok
+                || !valid_media_mime(&mime)
+                || rule.label.as_deref().is_some_and(|label| !valid_label(label))
+            {
+                return Err(format!("Invalid DOM media rule for {host}."));
+            }
+            clean.selectors.push(MediaSelectorRule { mime, ..rule });
+        }
+        for mut rule in site.responses {
+            if !valid_rule_regex(&rule.url)
+                || rule.content_type.as_deref().is_some_and(|mime| !valid_rule_regex(mime))
+                || !(256..=MEDIA_RULE_MAX_BODY).contains(&rule.max_body)
+            {
+                return Err(format!("Invalid response media rule for {host}."));
+            }
+            validate_extracts(&rule.extract)?;
+            for extract in &mut rule.extract {
+                extract.mime = extract.mime.to_ascii_lowercase();
+            }
+            clean.responses.push(rule);
+        }
+        for mut rule in site.probes {
+            if !matches!(rule.method.as_str(), "GET" | "POST")
+                || !rule.url.starts_with("https://")
+                || !valid_template(&rule.url, 1024)
+                || rule.hosts.len() > 8
+                || rule.headers.len() > 8
+                || !(256..=MEDIA_RULE_MAX_BODY).contains(&rule.max_body)
+                || rule.name.as_deref().is_some_and(|name| !valid_label(name))
+            {
+                return Err(format!("Invalid probe media rule for {host}."));
+            }
+            for root in &rule.hosts {
+                if valid_rule_host(root).is_none() {
+                    return Err(format!("Invalid probe host root for {host}: {root}"));
+                }
+            }
+            for (name, value) in &rule.headers {
+                if !valid_probe_header(name, value) {
+                    return Err(format!("Invalid probe header for {host}: {name}"));
+                }
+            }
+            match (rule.method.as_str(), &rule.body) {
+                ("GET", Some(_)) => return Err(format!("A GET probe cannot carry a body for {host}.")),
+                ("POST", Some(body)) if !valid_template(body, 16 * 1024) => {
+                    return Err(format!("Invalid probe body for {host}."));
+                }
+                _ => {}
+            }
+            validate_extracts(&rule.extract)?;
+            for extract in &mut rule.extract {
+                extract.mime = extract.mime.to_ascii_lowercase();
+            }
+            clean.probes.push(rule);
+        }
+        let has_rules = !clean.attributes.is_empty()
+            || !clean.selectors.is_empty()
+            || !clean.responses.is_empty()
+            || !clean.probes.is_empty();
+        if has_rules {
+            clean.exact = exact;
+            catalog.sites.insert(host, clean);
+        }
+    }
+    Ok(catalog)
 }
 
 /// One downloadable thing found on a page.
@@ -3843,6 +4264,77 @@ pub fn site_media(msg: &Value) -> Value {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn media_rule_catalog_v2_validates_declarative_programs() {
+        let catalog = parse_media_rule_catalog(br##"{
+            "version": 2,
+            "sites": {
+                "Media.Example": {
+                    "attributes": {"data-stream": "application/dash+xml"},
+                    "selectors": [
+                        {
+                            "query": "video[data-hls]", "attribute": "data-hls",
+                            "mime": "application/vnd.apple.mpegurl", "label": "HLS"
+                        },
+                        {
+                            "query": "script[data-player]", "text": true, "document": true,
+                            "pattern": "https://[^\\s]+\\.mp4", "mime": "video/mp4"
+                        }
+                    ],
+                    "responses": [{
+                        "url": "^https://api\\.media\\.example/player/",
+                        "content_type": "application/json",
+                        "max_body": 1048576,
+                        "extract": [
+                            {"type":"json", "path":"playback.*.hls", "mime":"application/vnd.apple.mpegurl"},
+                            {"type":"regex", "pattern":"https://[^\"]+\\.mp4", "mime":"VIDEO/mp4", "label":"MP4"}
+                        ]
+                    }],
+                    "probes": [{
+                        "name":"player", "method":"GET",
+                        "url":"https://api.media.example/player{path}?page={page}",
+                        "hosts":["media.example"],
+                        "headers":{"Accept":"application/json","X-Player":"1"},
+                        "extract":[{"type":"json", "path":"streams.*.url", "mime":"video/mp4"}]
+                    }]
+                }
+            }
+        }
+        "##).unwrap();
+        assert!(catalog.has_programs());
+        let site = &catalog.sites["media.example"];
+        assert_eq!(site.attributes["data-stream"], "application/dash+xml");
+        assert_eq!(site.selectors[0].label.as_deref(), Some("HLS"));
+        assert!(site.selectors[1].text);
+        assert_eq!(site.selectors[1].pattern.as_deref(), Some(r"https://[^\s]+\.mp4"));
+        assert_eq!(site.responses[0].extract.len(), 2);
+        assert_eq!(site.responses[0].extract[1].mime, "video/mp4");
+        assert_eq!(site.probes[0].method, "GET");
+        assert_eq!(
+            catalog.attribute_rules()["media.example"]["data-stream"],
+            "application/dash+xml"
+        );
+
+        let legacy = parse_media_rule_catalog(
+            br#"{"media.example":{"data-stream":"application/dash+xml"}}"#,
+        ).unwrap();
+        assert!(!legacy.has_programs());
+        assert_eq!(legacy.len(), 1);
+        assert!(legacy.sites["media.example"].exact);
+
+        for bad in [
+            r##"{"version":2,"sites":{"*":{"responses":[]}}}"##,
+            r##"{"version":2,"sites":{"media.example":{"probes":[{"method":"GET","url":"http://api.example/x","extract":[]}]}}}"##,
+            r##"{"version":2,"sites":{"media.example":{"probes":[{"method":"GET","url":"https://api.example/{evil}","extract":[{"type":"json","path":"x","mime":"video/mp4"}]}]}}}"##,
+            r##"{"version":2,"sites":{"media.example":{"probes":[{"method":"GET","url":"https://api.example/x","headers":{"Cookie":"sid=1"},"extract":[{"type":"json","path":"x","mime":"video/mp4"}]}]}}}"##,
+            r##"{"version":2,"sites":{"media.example":{"responses":[{"url":"x","extract":[{"type":"json","path":"x","mime":"text/html"}]}]}}}"##,
+            r##"{"version":2,"sites":{"media.example":{"selectors":[{"query":"script","text":true,"attribute":"data-x","mime":"video/mp4"}]}}}"##,
+            r##"{"version":2,"sites":{"media.example":{"selectors":[{"query":"script","text":true,"group":1,"mime":"video/mp4"}]}}}"##,
+        ] {
+            assert!(parse_media_rule_catalog(bad.as_bytes()).is_err(), "{bad}");
+        }
+    }
 
     #[test]
     fn sites_and_ids() {
